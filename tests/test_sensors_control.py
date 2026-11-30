@@ -46,6 +46,23 @@ def test_box_temp_errors(monkeypatch):
         box_temp.read_box_temp("small")
 
 
+def test_box_temp_tofhir_local_log(tmp_path, monkeypatch):
+    log = tmp_path / "BoxTemperatureLoggerData.log"
+    old = (datetime.now() - timedelta(seconds=600)).strftime("%Y-%m-%d %H:%M:%S")
+    new = (datetime.now() - timedelta(seconds=5)).strftime("%Y-%m-%d %H:%M:%S")
+    log.write_text("".join(f"{old} 20.00 50.0\n" for _ in range(2000)) + f"{new} 22.16 61.54\n\n")
+    from lab5015utils import config
+
+    monkeypatch.setattr(config, "TOFHIR_BOX_LOG", str(log))
+    assert box_temp.read_box_temp() == pytest.approx(22.16)  # 'tofhir' is the default
+    log.write_text(f"{old} 20.00 50.0\n")
+    with pytest.raises(SensorError, match="old"):
+        box_temp.read_box_temp("tofhir")
+    monkeypatch.setattr(config, "TOFHIR_BOX_LOG", str(tmp_path / "missing.log"))
+    with pytest.raises(SensorError):
+        box_temp.read_box_temp("tofhir")
+
+
 def test_arduino_temp():
     port = FakeSerial(lambda d: [b"T 1 2 3 24.5 5 21.0\r\n"])
     port.buffer = [b"boot\r\n"]

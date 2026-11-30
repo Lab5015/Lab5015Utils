@@ -51,7 +51,7 @@ Control loops and procedures:
 
 | What | Module | Command |
 |---|---|---|
-| Box temperature PD loop on the chiller | `control.box_temp_pid` | `lab5015-box-temp-pid --target 22 [--chiller lauda]` |
+| Box temperature PD loop on the chiller | `control.box_temp_pid` | `lab5015-box-temp-pid --target 24 [--box big] [--chiller lauda]` |
 | SiPM power PD loop (Keithley 2231A) | `control.sipm_power_pid` | `lab5015-sipm-power-pid --target 0.435` |
 | SiPM temperature PD loop (TEC on Keithley 2450) | `control.sipm_temp_pid` | `lab5015-sipm-temp-pid --target 22` |
 | ALDO / FEB-D / LED bias | `control.bias` | `lab5015-aldo-bias`, `lab5015-febd-bias`, `lab5015-led-bias` |
@@ -116,8 +116,11 @@ sudo loginctl enable-linger $USER    # keep them running without a login
 * Telegram: token in `$TELEGRAM_TOKEN` or in `~/.config/lab5015utils/.env`
   (`TELEGRAM_TOKEN=...`); chats in `$TELEGRAM_CHAT_IDS` (comma separated),
   default the lab5015 alarm group. The bot answers only these chats.
-* The box temperature is read with `ssh` from the DHT22 logger: key-based
-  (password-less) access to `cern_user@10.0.0.1` is required.
+* Box temperature: the `tofhir` box (default) is read from the local log of
+  the BoxTemperatureLogger (`~/BoxTemperatureLogger/BoxTemperatureLoggerData.log`,
+  a separate program that must be running); the `big` box is read with `ssh`
+  from the DHT22 logger and needs key-based (password-less) access to
+  `cern_user@10.0.0.1`.
 * The Arduino rotating stage has no encoder: before the first use declare the
   current angle with `lab5015-arduino-stage --set-angle <deg>`.
 
@@ -131,16 +134,16 @@ sudo loginctl enable-linger $USER    # keep them running without a login
 | `pilasQuery.py` | `lab5015-pilas --console` |
 | `driveKeithley2450.py --setV 1 --setState 1 --set4wire 0` | `lab5015-keithley2450 --set-V 1 --state 1 --4wire 0` |
 | `driveKeithley2231A.py --setV 3 --setState 1` | `lab5015-keithley2231a --set-V 3 --state 1` |
-| `driveKeithleyDMM6500.py` | `lab5015-dmm6500 --channel 4` |
+| `driveKeithleyDMM6500.py` | `lab5015-dmm6500 --channels 0 9` (or `--channel 4`) |
 | `driveAgilent.py --setV 5 --setState 1` | `lab5015-agilent --set-V 5 --range HIGH --state 1` |
 | `driveRTO6.py` | `lab5015-rto6 --n-acq 4000` |
 | `driveTable.py -x 10 -y 20` | `lab5015-table --go 10 20` |
-| `setBoxTemp_PID.py --target 22` | `lab5015-box-temp-pid --target 22` |
+| `setBoxTemp_PID.py --target 24` | `lab5015-box-temp-pid --target 24` |
 | `setSipmPower_PID.py`, `setSipmTemp_PID.py` | `lab5015-sipm-power-pid`, `lab5015-sipm-temp-pid` |
 | `setALDOBias.py`, `setFEBDBias.py`, `setLEDBias.py` | `lab5015-aldo-bias`, `lab5015-febd-bias`, `lab5015-led-bias` |
 | `SMCServer.py`, `LAUDAServer.py`, `tableServer.py` | `lab5015-smc-server`, `lab5015-lauda-server`, `lab5015-table-server` |
 | `SMCAlarms.py`, `SMCRunCommand.py` | `lab5015-smc-alarms`, `lab5015-telegram-bot` |
-| `read_arduinoTemp.py`, `testReadBoxTemp.py` | `lab5015-arduino-temp`, `lab5015-box-temp` |
+| `read_arduinoTemp.py`, `testReadBoxTemp.py` | `lab5015-arduino-temp`, `lab5015-box-temp [--box tofhir]` |
 | `movableStage/moveToAngleArdino.py --angle 30` | `lab5015-arduino-stage --angle 30` |
 | `ThorlabLinearStage/thorlab_translating.py` | `lab5015-linear-stage` |
 | `ThorlabRotatingStage/thorlab_rotating.py` | `lab5015-rotating-stage` |

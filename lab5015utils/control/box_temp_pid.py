@@ -1,7 +1,7 @@
 """Keep the climatic box at a target temperature by steering the chiller
 water temperature with a PD loop.
 
-Command line: ``lab5015-box-temp-pid --target 22``. Stop with Ctrl-C: the
+Command line: ``lab5015-box-temp-pid --target 24``. Stop with Ctrl-C: the
 chiller is then switched off.
 """
 import sys
@@ -12,7 +12,7 @@ from simple_pid import PID
 
 from .. import _cli, config
 from ..errors import Lab5015Error
-from ..sensors.box_temp import read_box_temp
+from ..sensors.box_temp import BOXES, read_box_temp
 
 MIN_TEMP_SAFE = 10.0
 MAX_TEMP_SAFE = 40.0
@@ -39,13 +39,15 @@ def read_box_temp_retry(box, retry_delay=5.0):
 
 def main(argv=None):
     p = _cli.parser("Box temperature PD loop acting on the chiller")
-    p.add_argument("--target", type=float, default=22.0, help="box temperature [C] (default %(default)s)")
-    p.add_argument("--box", default="big", help="box name (default %(default)s)")
+    p.add_argument("--target", type=float, default=24.0, help="box temperature [C] (default %(default)s)")
+    p.add_argument("--box", choices=BOXES, default="tofhir", help="box (default %(default)s)")
     p.add_argument("--chiller", choices=("smc", "lauda"), default="smc", help="chiller model (default %(default)s)")
     p.add_argument("--address", help="chiller server address")
-    p.add_argument("--initialDelay", type=float, default=60.0, help="wait after the first setting [s]")
-    p.add_argument("--initialTemp", type=float, default=19.5, help="first water temperature [C]")
-    p.add_argument("--period", type=float, default=45.0, help="loop period [s] (default %(default)s)")
+    p.add_argument("--initialDelay", type=float, default=30.0, help="wait after the first setting [s] (default %(default)s)")
+    p.add_argument("--initialTemp", type=float, default=24.0, help="first water temperature [C] (default %(default)s)")
+    p.add_argument("--period", type=float, default=30.0, help="loop period [s] (default %(default)s)")
+    p.add_argument("--max-delta", type=float, default=8.0,
+                   help="water temperature allowed within target +- MAX_DELTA [C] (default %(default)s)")
     p.add_argument("--kp", type=float, default=0.3)
     p.add_argument("--ki", type=float, default=0.0)
     p.add_argument("--kd", type=float, default=70.0)
@@ -57,8 +59,8 @@ def main(argv=None):
         print(f"### ERROR: set temperature outside allowed range [{MIN_TEMP_SAFE}-{MAX_TEMP_SAFE}]. Exiting...")
         return 1
     # the interval needs to be symmetric not to diverge when a temperature spike occurs
-    min_temp = args.target - 6.0
-    max_temp = args.target + 6.0
+    min_temp = args.target - args.max_delta
+    max_temp = args.target + args.max_delta
 
     try:
         chiller = make_chiller(args.chiller, args.address)

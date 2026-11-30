@@ -2,9 +2,11 @@
 
 Command line: ``lab5015-dmm6500 --help``, e.g.::
 
-    lab5015-dmm6500 --channel 4      # read DC voltage on scanner channel 4
+    lab5015-dmm6500 --channel 4          # read DC voltage on scanner channel 4
+    lab5015-dmm6500 --channels 0 9       # read channels 0..9 in sequence
 """
 import logging
+import time
 
 from .. import _cli, config
 from .._visa import VisaInstrument
@@ -61,7 +63,11 @@ class KeithleyDMM6500(VisaInstrument):
 def main(argv=None):
     p = _cli.parser("Read the Keithley DMM6500")
     p.add_argument("--port", default=config.KEITHLEY_DMM6500, help="VISA resource (default %(default)s)")
-    p.add_argument("--channel", type=int, help="scanner channel to read")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--channel", type=int, help="scanner channel to read")
+    g.add_argument("--channels", type=int, nargs=2, metavar=("FIRST", "LAST"),
+                   help="read the scanner channels FIRST..LAST in sequence")
+    p.add_argument("--pause", type=float, default=0.5, help="pause between channels [s] (default %(default)s)")
     p.add_argument("--configure-V", action="store_true",
                    help="configure precise DC voltage readings (100 mV range, averaging)")
     p.add_argument("--no-reset", action="store_true", help="do not reset the instrument on connection")
@@ -75,7 +81,15 @@ def main(argv=None):
             return 0
         if args.configure_V:
             dmm.set_read_V()
-        print(dmm.read_channel(args.channel) if args.channel is not None else dmm.read())
+        if args.channels:
+            first, last = args.channels
+            for ch in range(first, last + 1):
+                print(ch, dmm.read_channel(ch))
+                time.sleep(args.pause)
+        elif args.channel is not None:
+            print(dmm.read_channel(args.channel))
+        else:
+            print(dmm.read())
     return 0
 
 

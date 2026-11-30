@@ -32,6 +32,8 @@ VISA_BACKEND = "@py"
 # ------------------------------------------------------------- box sensors
 BIG_BOX_HOST = "cern_user@10.0.0.1"
 BIG_BOX_LOG = "/home/cern_user/DHT22Logger/DHTLoggerData.log"
+# local log written by ~/BoxTemperatureLogger/read_arduinoTemp.py: "date time T RH"
+TOFHIR_BOX_LOG = os.path.expanduser("~/BoxTemperatureLogger/BoxTemperatureLoggerData.log")
 
 # ---------------------------------------------------------------- telegram
 TELEGRAM_CHAT_IDS = ["-569856912"]  # lab5015 alarm group
