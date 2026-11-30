@@ -2,7 +2,7 @@
 import logging
 
 from . import config
-from .errors import InstrumentError
+from .errors import CommunicationError, InstrumentError
 
 log = logging.getLogger(__name__)
 
@@ -43,30 +43,75 @@ class VisaInstrument:
         portname: VISA resource name.
         resource: an already opened resource (used by the tests).
         timeout_ms: VISA I/O timeout.
+        retries: how many times a query is repeated after a communication
+            error (timeout); before each retry the device is cleared, so that a
+            late answer is not read as the answer to the next query.
         attributes: resource attributes (baud_rate, read_termination, ...).
     """
 
-    def __init__(self, portname, resource=None, backend=None, timeout_ms=5000, **attributes):
+    retries = 0
+
+    def __init__(self, portname, resource=None, backend=None, timeout_ms=5000, retries=None, **attributes):
         self.portname = portname
+        if retries is not None:
+            self.retries = retries
+        self._open_args = dict(backend=backend, timeout_ms=timeout_ms, **attributes)
         if resource is None:
-            resource = open_resource(portname, backend=backend, timeout_ms=timeout_ms, **attributes)
+            resource = open_resource(portname, **self._open_args)
         self.instr = resource
 
     def write(self, command):
         log.debug("%s <- %s", self.portname, command)
         self.instr.write(command)
 
+    def clear(self):
+        """Device clear: abort pending operations and empty the output queue."""
+        try:
+            self.instr.clear()
+        except Exception as e:  # not all interfaces support it
+            log.debug("%s: clear failed: %s", self.portname, e)
+
+    def retrying(self, func, what):
+        """Call ``func()``; on communication errors clear the device and retry."""
+        import pyvisa
+
+        for attempt in range(self.retries + 1):
+            try:
+                return func()
+            except (pyvisa.errors.VisaIOError, InstrumentError, OSError) as e:
+                log.warning("%s: %s failed (attempt %d/%d): %s",
+                            self.portname, what, attempt + 1, self.retries + 1, e)
+                if attempt == self.retries:
+                    raise CommunicationError(f"{self.portname}: {what} failed: {e}") from e
+                self.clear()
+
     def query(self, command):
         """Send a query and return the stripped answer."""
-        answer = self.instr.query(command).strip()
-        log.debug("%s <- %s -> %s", self.portname, command, answer)
-        return answer
+
+        def once():
+            answer = self.instr.query(command).strip()
+            log.debug("%s <- %s -> %s", self.portname, command, answer)
+            return answer
+
+        return self.retrying(once, command)
 
     def query_float(self, command):
-        return to_float(self.query(command), command)
+        return self.retrying(lambda: to_float(self.instr.query(command).strip(), command), command)
 
     def idn(self):
         return self.query("*IDN?")
+
+    def reconnect(self):
+        """Close and reopen the same resource (e.g. after a network glitch).
+
+        Only the connection is renewed: the instrument settings and its output
+        are not touched.
+        """
+        try:
+            self.instr.close()
+        except Exception:
+            pass
+        self.instr = open_resource(self.portname, **self._open_args)
 
     def close(self):
         self.instr.close()

@@ -1,15 +1,19 @@
-"""Power-up / power-down procedures of the front-end boards, on Keithley
-2231A power supplies.
+"""Power-up / power-down procedures of the front-end boards.
+
+The ALDO bias is on a Keithley 2450 (or, with ``--ps 2231a``, on Keithley
+2231A supplies); FEB-D and LED are on a Keithley 2231A.
 
 Command line::
 
-    lab5015-aldo-bias --power 1 --target 46 [--combine-ps 1]
+    lab5015-aldo-bias --power 1 --target 46          # Keithley 2450, then monitor
+    lab5015-aldo-bias --ps 2231a --power 1 --target 46 [--combine-ps 1]
     lab5015-febd-bias --power 1
     lab5015-led-bias  --power 1 --target 3.5
 """
 import time
 
-from .. import _cli
+from .. import _cli, config
+from ..errors import CommunicationError
 
 ALDO_PS = "ASRL/dev/keithley2231A-0::INSTR"
 SECOND_PS = "ASRL/dev/keithley2231A-1::INSTR"
@@ -34,7 +38,91 @@ def print_readings(ps, delay=2.0):
     print(f"voltage: {ps.meas_V():.2f} V   current: {ps.meas_I():.3f} A")
 
 
+def _print_iv(voltage, current, end="\n"):
+    print(f"   - Voltage: {voltage:6.2f} V   Current: {1000 * current:7.3f} mA", end=end, flush=True)
+
+
+def aldo_bias_2450(power, target=46, k=None, portname=config.KEITHLEY_2450, i_limit=0.010, nplc=0.1,
+                   step=1, step_delay=0.1, threshold=0.1):
+    """Ramp the ALDO bias on the Keithley 2450 in ``step`` V steps.
+
+    * power=1: if the output is already on above ``threshold`` V nothing is
+      done; otherwise the instrument is configured, the source is set to 0 V,
+      the output is switched on and the voltage is ramped up to ``target``.
+    * power=0: if the output is on above ``threshold`` V the voltage is ramped
+      down to 0 V (the output stays on, at 0 V); otherwise nothing is done.
+
+    Returns the Keithley2450 object (to monitor it afterwards).
+    """
+    if k is None:
+        from ..instruments.keithley2450 import Keithley2450
+
+        k = Keithley2450(portname)
+    state = k.check_state()
+    if state:
+        _, current, voltage = k.meas_IV()
+        print(">> Output ON")
+        _print_iv(voltage, current)
+    else:
+        voltage = 0.0
+        print(">> Output OFF")
+
+    if power:
+        if state and voltage > threshold:
+            print(">> Already on: doing nothing")
+            return k
+        print(">> Ramping up...")
+        k.configure_source_V(nplc=nplc)
+        k.set_I_limit(i_limit)
+        k.set_V(0.0)
+        k.set_state(1)
+        voltages = range(0, int(target) + 1, step)
+    else:
+        if not (state and voltage > threshold):
+            print(">> Doing nothing")
+            return k
+        print(">> Ramping down...")
+        voltages = range(int(voltage), -1, -step)
+
+    try:
+        for v in voltages:
+            k.set_V(v)
+            _, current, measured = k.meas_IV()
+            _print_iv(measured, current, end="\r")
+            time.sleep(step_delay)
+    except KeyboardInterrupt:
+        print(f"\n>> Ramp interrupted: the output is left ON at {v} V")
+        raise
+    print("\n>> Ramping done")
+    return k
+
+
+def monitor(k, period=0.2):
+    """Print current and voltage until Ctrl-C (the instrument is not touched)."""
+    print(">> Monitoring (Ctrl-C to quit, the output is left as it is)")
+    try:
+        while True:
+            try:
+                _, current, voltage = k.meas_IV()
+                _print_iv(voltage, current, end="\r")
+            except CommunicationError as e:
+                print(f"\n>> {e}: reconnecting...")
+                time.sleep(1)
+                try:
+                    k.reconnect()
+                except Exception as e2:
+                    print(f">> reconnection failed: {e2}")
+            time.sleep(period)
+    except KeyboardInterrupt:
+        print()
+
+
 def aldo_bias(power, target=46, combine_ps=False, threshold=0.1):
+    """ALDO bias on Keithley 2231A supplies (see :func:`aldo_bias_2231a`)."""
+    return aldo_bias_2231a(power, target, combine_ps, threshold)
+
+
+def aldo_bias_2231a(power, target=46, combine_ps=False, threshold=0.1):
     """Ramp the ALDO bias up to ``target`` V (power=1) or down to 0 V (power=0)
     in 1 V steps. With ``combine_ps`` the voltage is split between two supplies
     in series (target/2 each, the second one taking the extra volt if odd)."""
@@ -95,13 +183,31 @@ def led_bias(power, target=0.0):
 
 @_cli.main_wrapper
 def aldo_main(argv=None):
-    p = _cli.parser("Ramp the ALDO bias up or down")
+    p = _cli.parser("Ramp the ALDO bias up or down (does nothing if already in the requested state)")
     p.add_argument("--power", type=_cli.bool01, default=0, help="1: ramp up, 0: ramp down")
     p.add_argument("--target", type=int, default=46, help="target voltage [V] (default %(default)s)")
-    p.add_argument("--combine-ps", type=_cli.bool01, default=0, help="split the voltage on two supplies")
+    p.add_argument("--ps", choices=("2450", "2231a"), default="2450", help="power supply (default %(default)s)")
+    p.add_argument("--port", default=config.KEITHLEY_2450, help="Keithley 2450 VISA resource")
+    p.add_argument("--I-limit", type=float, default=0.010, help="2450 current limit [A] (default %(default)s)")
+    p.add_argument("--nplc", type=float, default=0.1, help="2450 NPLC (default %(default)s)")
+    p.add_argument("--step-delay", type=float, default=0.1, help="2450 pause per 1 V step [s] (default %(default)s)")
+    p.add_argument("--no-monitor", action="store_true", help="2450: exit after the ramp instead of monitoring")
+    p.add_argument("--combine-ps", type=_cli.bool01, default=0, help="2231a: split the voltage on two supplies")
     args = p.parse_args(argv)
     _cli.setup_logging(args.verbose)
-    aldo_bias(args.power, args.target, args.combine_ps)
+    if args.ps == "2231a":
+        aldo_bias_2231a(args.power, args.target, args.combine_ps)
+        return 0
+    try:
+        k = aldo_bias_2450(args.power, args.target, portname=args.port, i_limit=args.I_limit,
+                           nplc=args.nplc, step_delay=args.step_delay)
+    except KeyboardInterrupt:
+        return 130
+    try:
+        if not args.no_monitor:
+            monitor(k)
+    finally:
+        k.close()
     return 0
 
 

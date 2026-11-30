@@ -51,6 +51,9 @@ class FakeVisa:
                 return value + "\n"
         raise AssertionError(f"unexpected query {command!r}")
 
+    def clear(self):
+        self.written.append("<clear>")
+
     def close(self):
         self.closed = True
 

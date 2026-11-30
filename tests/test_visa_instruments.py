@@ -1,6 +1,6 @@
 import pytest
 
-from lab5015utils.errors import InstrumentError
+from lab5015utils.errors import CommunicationError
 from lab5015utils.instruments.agilent_e3633a import AgilentE3633A
 from lab5015utils.instruments.keithley2231a import Keithley2231A
 from lab5015utils.instruments.keithley2450 import Keithley2450
@@ -26,8 +26,9 @@ def test_keithley2450():
     k.set_state(1)
     assert r.written[1:] == ["SOUR:VOLT 1.5", "SOUR:VOLT:ILIMIT 0.1", "SENS:CURR:RSEN OFF",
                              "SENS:CURR:RSEN ON", "OUTP 1"]
-    with pytest.raises(InstrumentError):
-        k.meas_I()  # answer has a single field
+    with pytest.raises(CommunicationError):
+        k.meas_I()  # answer has a single field, also after the retries
+    assert r.written.count("<clear>") == 2  # cleared before each retry
 
 
 def test_keithley2231a_channels():
