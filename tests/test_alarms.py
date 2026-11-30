@@ -3,15 +3,17 @@ import logging
 import pytest
 
 from lab5015utils.alarms import telegram, telegram_bot
-from lab5015utils.alarms.smc_alarms import SMCAlarmMonitor
+from lab5015utils.alarms.chiller_alarms import ChillerAlarmMonitor
 from lab5015utils.errors import CommunicationError
 from lab5015utils.instruments._chiller import record_chiller_state
 
 
 class FakeChiller:
-    def __init__(self, press=0.2, state=1):
+    def __init__(self, press=0.2, state=1, temp=18.0, set_temp=18.0):
         self.press = press
         self.state = state
+        self.temp = temp
+        self.set_temp = set_temp
         self.fail = False
 
     def read_meas_press(self):
@@ -20,9 +22,16 @@ class FakeChiller:
         return self.press
 
     def read_meas_temp(self):
-        return 18.0
+        if self.fail:
+            raise CommunicationError("no reply")
+        return self.temp
+
+    def read_set_temp(self):
+        return self.set_temp
 
     def check_state(self):
+        if self.fail:
+            raise CommunicationError("no reply")
         return self.state
 
     def set_state(self, v):
@@ -47,33 +56,57 @@ def alarm():
     return logger, handler
 
 
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def smc_monitor(chiller, logger, **kwargs):
+    return ChillerAlarmMonitor(chiller, logger, name="SMC", press_range=(0.10, 0.35), **kwargs)
+
+
 def test_pressure_alarm_turns_chiller_off(alarm):
     logger, handler = alarm
     chiller = FakeChiller(press=0.5)
-    SMCAlarmMonitor(chiller, logger).step()
+    smc_monitor(chiller, logger).step()
     assert chiller.state == 0
     assert "0.5 MPa" in handler.messages[0]
 
 
 def test_no_alarm_in_range_or_when_off(alarm):
     logger, handler = alarm
-    SMCAlarmMonitor(FakeChiller(press=0.2), logger).step()
-    SMCAlarmMonitor(FakeChiller(press=0.0, state=0), logger).step()
+    smc_monitor(FakeChiller(press=0.2), logger).step()
+    smc_monitor(FakeChiller(press=0.0, state=0, temp=30.0), logger).step()
     assert handler.messages == []
+
+
+def test_lauda_has_no_pressure_check(alarm):
+    logger, handler = alarm
+
+    class Lauda(FakeChiller):
+        def read_meas_press(self):
+            raise AssertionError("LAUDA has no pressure")
+
+    chiller = Lauda()
+    ChillerAlarmMonitor(chiller, logger, name="LAUDA").step()
+    assert chiller.state == 1 and handler.messages == []
 
 
 def test_recent_state_change_skips_check(alarm):
     logger, handler = alarm
     record_chiller_state(1)
     chiller = FakeChiller(press=0.5)
-    assert SMCAlarmMonitor(chiller, logger, state_change_delay=60).step() == 60
+    assert smc_monitor(chiller, logger, state_change_delay=60).step() == 60
     assert chiller.state == 1 and handler.messages == []
 
 
 def test_communication_alarm_and_recovery(alarm):
     logger, handler = alarm
     chiller = FakeChiller()
-    monitor = SMCAlarmMonitor(chiller, logger, comm_failures_alarm=3)
+    monitor = smc_monitor(chiller, logger, comm_failures_alarm=3)
     chiller.fail = True
     for _ in range(5):
         monitor.step()
@@ -81,6 +114,51 @@ def test_communication_alarm_and_recovery(alarm):
     chiller.fail = False
     monitor.step()
     assert "responding again" in handler.messages[1]
+
+
+def test_temperature_warning_then_switch_off(alarm):
+    logger, handler = alarm
+    clock = Clock()
+    chiller = FakeChiller(temp=25.0, set_temp=18.0)  # 7 C away, not improving
+    monitor = ChillerAlarmMonitor(chiller, logger, name="LAUDA", clock=clock)
+    for minute in range(0, 16):
+        clock.t = 60 * minute
+        monitor.step()
+        if minute == 9:
+            assert handler.messages == []
+        if minute == 10:
+            assert len(handler.messages) == 1 and "switched off after 15 minutes" in handler.messages[0]
+    assert chiller.state == 0
+    assert "Turning OFF" in handler.messages[-1] and len(handler.messages) == 2
+
+
+def test_temperature_back_in_tolerance(alarm):
+    logger, handler = alarm
+    clock = Clock()
+    chiller = FakeChiller(temp=25.0, set_temp=18.0)
+    monitor = ChillerAlarmMonitor(chiller, logger, clock=clock)
+    for minute in (0, 11):
+        clock.t = 60 * minute
+        monitor.step()
+    chiller.temp = 19.0
+    monitor.step()
+    assert "back within" in handler.messages[-1]
+    clock.t = 60 * 30
+    chiller.temp = 25.0
+    monitor.step()  # out again: counting restarts from here
+    assert chiller.state == 1 and len(handler.messages) == 2
+
+
+def test_slow_cool_down_is_not_an_alarm(alarm):
+    logger, handler = alarm
+    clock = Clock()
+    chiller = FakeChiller(temp=20.0, set_temp=-25.0)
+    monitor = ChillerAlarmMonitor(chiller, logger, clock=clock)
+    for minute in range(0, 60):  # 1 C every 2 minutes: far, but getting closer
+        clock.t = 60 * minute
+        chiller.temp = 20.0 - minute / 2
+        monitor.step()
+    assert chiller.state == 1 and handler.messages == []
 
 
 def test_telegram_handler_sends_to_all_chats_and_swallows_errors():

@@ -53,7 +53,7 @@ lab5015-aldo-bias = "lab5015utils.control.bias:aldo_main"
 lab5015-febd-bias = "lab5015utils.control.bias:febd_main"
 lab5015-led-bias = "lab5015utils.control.bias:led_main"
 # alarms
-lab5015-smc-alarms = "lab5015utils.alarms.smc_alarms:main"
+lab5015-chiller-alarms = "lab5015utils.alarms.chiller_alarms:main"
 lab5015-telegram-bot = "lab5015utils.alarms.telegram_bot:main"
 
 [tool.setuptools]

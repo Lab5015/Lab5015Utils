@@ -56,7 +56,7 @@ Control loops and procedures:
 | SiPM temperature PD loop (TEC on Keithley 2450) | `control.sipm_temp_pid` | `lab5015-sipm-temp-pid --target 22` |
 | ALDO bias (Keithley 2450 or 2231A channel, then monitoring) | `control.bias` | `lab5015-aldo-bias --power 1 --target 46` |
 | FEB-D / LED bias (Keithley 2231A channel or 2450) | `control.bias` | `lab5015-febd-bias`, `lab5015-led-bias` |
-| SMC pressure alarms (Telegram) | `alarms.smc_alarms` | `lab5015-smc-alarms --log smc_alarms.log` |
+| Chiller alarms, SMC or LAUDA (Telegram) | `alarms.chiller_alarms` | `lab5015-chiller-alarms --chiller smc --log chiller_alarms.log` |
 | SMC Telegram bot | `alarms.telegram_bot` | `lab5015-telegram-bot` |
 
 Examples:
@@ -106,12 +106,18 @@ lab5015-table-server --device /dev/ttyUSB0 --port 5060   # homes the table at st
 Clients raise an error after a timeout if the server does not answer, and the
 server always answers (with `ERROR: ...` if the request failed).
 
+`lab5015-chiller-alarms` (SMC or LAUDA) sends Telegram alarms when the chiller
+does not answer, when the SMC pressure is out of range while running (chiller
+switched off) and when the water stays more than 3 C from the set temperature
+(warning after 10 minutes, chiller switched off after 15; the time restarts
+while the water keeps getting closer to the set value). See `--help`.
+
 To run servers and alarms as services, copy the units in `deploy/systemd/`
 to `~/.config/systemd/user/`, adapt the devices, then:
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now lab5015-smc-server lab5015-smc-alarms
+systemctl --user enable --now lab5015-smc-server lab5015-chiller-alarms
 sudo loginctl enable-linger $USER    # keep them running without a login
 ```
 
@@ -156,7 +162,7 @@ sudo loginctl enable-linger $USER    # keep them running without a login
 | `setALDOBias.py` (both versions) | `lab5015-aldo-bias` (supply chosen by `ALDO_PS`) |
 | `setFEBDBias.py`, `setLEDBias.py` | `lab5015-febd-bias`, `lab5015-led-bias` |
 | `SMCServer.py`, `LAUDAServer.py`, `tableServer.py` | `lab5015-smc-server`, `lab5015-lauda-server`, `lab5015-table-server` |
-| `SMCAlarms.py`, `SMCRunCommand.py` | `lab5015-smc-alarms`, `lab5015-telegram-bot` |
+| `SMCAlarms.py`, `SMCRunCommand.py` | `lab5015-chiller-alarms`, `lab5015-telegram-bot` |
 | `read_arduinoTemp.py`, `testReadBoxTemp.py` | `lab5015-arduino-temp`, `lab5015-box-temp [--box tofhir]` |
 | `movableStage/moveToAngleArdino.py --angle 30` | `lab5015-arduino-stage --angle 30` |
 | `ThorlabLinearStage/thorlab_translating.py` | `lab5015-linear-stage` |
