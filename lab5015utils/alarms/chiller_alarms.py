@@ -13,8 +13,10 @@ Every ``period`` seconds the chiller is read through its ZMQ server:
   temperature: every improvement of ``temp_progress`` restarts it, so a
   slow but steady cool-down is not an alarm.
 
-The checks are skipped for ``state_change_delay`` seconds after a commanded
-state change (pressure and temperature are not stable while starting/stopping).
+Pressure and temperature are not stable while the chiller starts or stops, so
+the checks are skipped for ``transition_delay`` seconds after the monitor sees
+the state change (whoever switched the chiller, from any machine), and for
+``state_change_delay`` seconds after a state change commanded from this machine.
 
 Command line::
 
@@ -51,8 +53,10 @@ class ChillerAlarmMonitor:
         temp_warn_after, temp_off_after: time out of tolerance before the
             warning and before switching off [s].
         temp_progress: approach to the set temperature [C] that restarts the time.
-        state_change_delay: skip the checks for this long after a commanded
-            state change [s].
+        state_change_delay: skip the checks for this long after a state change
+            commanded from this machine [s].
+        transition_delay: skip the checks for this long after the state read
+            from the chiller changes [s].
         comm_failures_alarm: consecutive failed readings before the
             "not responding" alarm.
         clock: monotonic time source [s] (for the tests).
@@ -60,7 +64,7 @@ class ChillerAlarmMonitor:
 
     def __init__(self, chiller, alarm_logger, name="chiller", data_logger=None, press_range=None,
                  temp_tolerance=3.0, temp_warn_after=600.0, temp_off_after=900.0, temp_progress=0.5,
-                 state_change_delay=2.0, comm_failures_alarm=20, clock=time.monotonic):
+                 state_change_delay=2.0, transition_delay=30.0, comm_failures_alarm=20, clock=time.monotonic):
         self.chiller = chiller
         self.alarm = alarm_logger
         self.name = name
@@ -71,6 +75,9 @@ class ChillerAlarmMonitor:
         self.temp_off_after = temp_off_after
         self.temp_progress = temp_progress
         self.state_change_delay = state_change_delay
+        self.transition_delay = transition_delay
+        self.last_state = None
+        self.transition_at = None
         self.comm_failures_alarm = comm_failures_alarm
         self.clock = clock
         self.comm_failures = 0
@@ -106,6 +113,15 @@ class ChillerAlarmMonitor:
         if self.data is not None:
             self.data.info("Time: %s State: %s Temp: %s SetTemp: %s Press: %s",
                            now.strftime("%Y-%m-%d %H:%M:%S"), state, temp, set_temp, press)
+
+        t = self.clock()
+        if self.last_state is not None and state != self.last_state:
+            log.info("%s chiller switched %s", self.name, "on" if state else "off")
+            self.transition_at = t
+        self.last_state = state
+        if self.transition_at is not None and t - self.transition_at < self.transition_delay:
+            self._reset_temp()
+            return None
 
         last_change = last_state_change()
         if last_change is not None and (now - last_change).total_seconds() < self.state_change_delay:
@@ -199,6 +215,8 @@ def main(argv=None):
     p.add_argument("--temp-off-min", type=float, default=15.0,
                    help="minutes out of tolerance before switching off (default %(default)s)")
     p.add_argument("--no-temp-check", action="store_true", help="disable the temperature check")
+    p.add_argument("--transition-delay", type=float, default=30.0,
+                   help="seconds without checks after the chiller is seen switching on/off (default %(default)s)")
     args = p.parse_args(argv)
     _cli.setup_logging(args.verbose)
 
@@ -218,7 +236,8 @@ def main(argv=None):
         open_chiller(args.chiller, args.address), alarm_logger, name=name, data_logger=data_logger,
         press_range=(args.press_low, args.press_high) if args.chiller == "smc" else None,
         temp_tolerance=None if args.no_temp_check else args.temp_tolerance,
-        temp_warn_after=60 * args.temp_warn_min, temp_off_after=60 * args.temp_off_min)
+        temp_warn_after=60 * args.temp_warn_min, temp_off_after=60 * args.temp_off_min,
+        transition_delay=args.transition_delay)
     try:
         while True:
             pause = monitor.step()

@@ -263,3 +263,26 @@ def test_get_updates_long_polling(monkeypatch):
     monkeypatch.setattr(telegram.requests, "post", fake_post)
     assert telegram.TelegramBot(token="x").get_updates(offset=5) == []
     assert calls == [("getUpdates", {"timeout": 30, "offset": 5}, 40)]
+
+
+def test_switch_on_seen_from_any_machine_skips_the_checks(alarm):
+    logger, handler = alarm
+    clock = Clock()
+    chiller = FakeChiller(press=0.0, state=0)  # switched on later by another machine: no state file here
+    monitor = smc_monitor(chiller, logger, clock=clock, transition_delay=30)
+    monitor.step()
+    chiller.state = 1  # pressure still 0 while starting
+    for t in (5, 15, 25):
+        clock.t = t
+        monitor.step()
+    assert chiller.state == 1 and handler.messages == []
+    clock.t = 40  # after the delay the low pressure is an alarm
+    monitor.step()
+    assert chiller.state == 0 and "0.0 MPa" in handler.messages[0]
+
+
+def test_already_on_at_start_is_checked_immediately(alarm):
+    logger, handler = alarm
+    chiller = FakeChiller(press=0.5)
+    smc_monitor(chiller, logger, clock=Clock()).step()
+    assert chiller.state == 0
