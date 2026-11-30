@@ -171,14 +171,16 @@ def make_data_logger(path):
     return logger
 
 
-def open_chiller(kind, address=None):
+def open_chiller(kind, address=None, timeout=None):
+    """Client of the ``kind`` ("smc" or "lauda") chiller server at ``address``."""
+    extra = {} if timeout is None else {"timeout": timeout}
     if kind == "smc":
         from ..instruments.smc_chiller import SMChiller
 
-        return SMChiller(address or config.SMC_SERVER)
+        return SMChiller(address or config.SMC_SERVER, **extra)
     from ..instruments.lauda_chiller import LAUDAChiller
 
-    return LAUDAChiller(address or config.LAUDA_SERVER)
+    return LAUDAChiller(address or config.LAUDA_SERVER, **extra)
 
 
 def main(argv=None):

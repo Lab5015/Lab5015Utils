@@ -57,7 +57,7 @@ Control loops and procedures:
 | ALDO bias (Keithley 2450 or 2231A channel, then monitoring) | `control.bias` | `lab5015-aldo-bias --power 1 --target 46` |
 | FEB-D / LED bias (Keithley 2231A channel or 2450) | `control.bias` | `lab5015-febd-bias`, `lab5015-led-bias` |
 | Chiller alarms, SMC or LAUDA (Telegram) | `alarms.chiller_alarms` | `lab5015-chiller-alarms --chiller smc --log chiller_alarms.log` |
-| Chiller Telegram bot, SMC or LAUDA | `alarms.telegram_bot` | `lab5015-telegram-bot --chiller smc` |
+| Chillers Telegram bot (answers for all the configured chillers) | `alarms.telegram_bot` | `lab5015-telegram-bot --chiller smc=tcp://127.0.0.1:5050 --chiller lauda=tcp://pc-mtd-qaqc:5050` |
 
 Examples:
 
@@ -118,16 +118,20 @@ to `~/.config/systemd/user/` (adapt the devices if needed), then:
 ```bash
 sudo loginctl enable-linger $USER    # once: keep user services running without a login
 systemctl --user daemon-reload
-systemctl --user enable --now lab5015-chiller-server@smc lab5015-chiller-alarms@smc lab5015-telegram-bot@smc
+systemctl --user enable --now lab5015-chiller-server@smc lab5015-chiller-alarms@smc lab5015-telegram-bot
 ```
 
 The chiller units are templates (`@smc` or `@lauda`, same serial port and TCP
 port 5050). To swap the chiller:
 
 ```bash
-systemctl --user disable --now lab5015-chiller-server@smc lab5015-chiller-alarms@smc lab5015-telegram-bot@smc
-systemctl --user enable --now lab5015-chiller-server@lauda lab5015-chiller-alarms@lauda lab5015-telegram-bot@lauda
+systemctl --user disable --now lab5015-chiller-server@smc lab5015-chiller-alarms@smc
+systemctl --user enable --now lab5015-chiller-server@lauda lab5015-chiller-alarms@lauda
 ```
+
+The Telegram bot (`lab5015-telegram-bot.service`) answers for all the chillers
+listed in its `--chiller KIND=ADDRESS` options, saying for each one the machine
+its server runs on: update the addresses there when a chiller is moved.
 
 ## Configuration
 

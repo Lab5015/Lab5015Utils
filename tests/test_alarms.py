@@ -190,7 +190,28 @@ def test_token_and_chats_from_config(tmp_path, monkeypatch):
     assert telegram.get_chat_ids() == ["1", "2"]
 
 
-def test_bot_answers_only_known_chats():
+class Lauda:
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def read_meas_temp(self):
+        if self.fail:
+            raise CommunicationError("no reply")
+        return 18.5
+
+    def read_set_temp(self):
+        return 18.0
+
+    def check_state(self):
+        return 1
+
+
+def bot_chillers(lauda_fail=False):
+    return [telegram_bot.NamedChiller("smc", "tcp://127.0.0.1:5050", chiller=FakeChiller(press=0.21, state=0)),
+            telegram_bot.NamedChiller("lauda", "tcp://pc-mtd-qaqc.mib.infn.it:5050", chiller=Lauda(lauda_fail))]
+
+
+def test_bot_answers_only_known_chats(monkeypatch):
     class Bot:
         def __init__(self):
             self.sent = []
@@ -198,28 +219,31 @@ def test_bot_answers_only_known_chats():
         def send_message(self, chat_id, text):
             self.sent.append((chat_id, text))
 
+    monkeypatch.setattr(telegram_bot.socket, "gethostname", lambda: "pc-mtd-mib01.mib.infn.it")
     bot = Bot()
-    chiller = FakeChiller(press=0.21)
-    telegram_bot.handle_update({"message": {"text": "/press@LabBot", "chat": {"id": -1}}}, bot, chiller, {"-1"})
-    telegram_bot.handle_update({"message": {"text": "/press", "chat": {"id": 99}}}, bot, chiller, {"-1"})
-    assert bot.sent == [(-1, "pressure is: 0.21 MPa"), (99, "I don't know you")]
+    chillers = bot_chillers()
+    telegram_bot.handle_update({"message": {"text": "/press@LabBot", "chat": {"id": -1}}}, bot, chillers, {"-1"})
+    telegram_bot.handle_update({"message": {"text": "/press", "chat": {"id": 99}}}, bot, chillers, {"-1"})
+    assert bot.sent == [(-1, "SMC (pc-mtd-mib01): pressure is 0.21 MPa"), (99, "I don't know you")]
 
 
-def test_bot_answers_for_lauda_without_pressure():
-    class Lauda:
-        def read_meas_temp(self):
-            return 18.5
+def test_bot_answers_for_both_chillers(monkeypatch):
+    monkeypatch.setattr(telegram_bot.socket, "gethostname", lambda: "pc-mtd-mib01")
+    assert telegram_bot.answer("/how_is_life@Lab5015bot", bot_chillers()) == [
+        "I am fine thanks",
+        "SMC (pc-mtd-mib01): water 18.0°C (set 18.0°C), OFF, pressure 0.21 MPa\n"
+        "LAUDA (pc-mtd-qaqc): water 18.5°C (set 18.0°C), ON"]
+    assert telegram_bot.answer("/temp", bot_chillers(lauda_fail=True)) == [
+        "SMC (pc-mtd-mib01): water temperature is 18.0°C\n"
+        "LAUDA (pc-mtd-qaqc): not answering (no reply)"]
+    assert telegram_bot.answer("hello", bot_chillers()) == ["I wish you a great day!"]
 
-        def read_set_temp(self):
-            return 18.0
 
-        def check_state(self):
-            return 1
-
-    assert telegram_bot.answer("/press", Lauda()) == ["this chiller has no pressure reading"]
-    assert telegram_bot.answer("/how_is_life@Lab5015bot", Lauda())[1] == \
-        "Water temp is 18.5°C (set 18.0°C), state is 1"
-    assert telegram_bot.answer("/how_is_life", FakeChiller(press=0.2))[1].startswith("Pressure is 0.2 MPa")
+def test_bot_chiller_option():
+    assert telegram_bot.chiller_spec("LAUDA=tcp://pc-mtd-qaqc:5050") == ("lauda", "tcp://pc-mtd-qaqc:5050")
+    with pytest.raises(Exception):
+        telegram_bot.chiller_spec("smc")
+    assert telegram_bot.machine("tcp://10.0.0.1:5050") == "10.0.0.1"
 
 
 def test_get_updates_long_polling(monkeypatch):

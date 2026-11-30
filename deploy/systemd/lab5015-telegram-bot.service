@@ -1,0 +1,12 @@
+[Unit]
+Description=Lab5015 chillers Telegram bot
+After=network-online.target
+
+[Service]
+# one --chiller KIND=ADDRESS per chiller; update the addresses when the chillers are moved
+ExecStart=%h/.local/bin/lab5015-telegram-bot --chiller smc=tcp://127.0.0.1:5050 --chiller lauda=tcp://pc-mtd-qaqc:5050
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
