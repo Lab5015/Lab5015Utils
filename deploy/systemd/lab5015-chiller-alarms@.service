@@ -4,7 +4,7 @@ Description=Lab5015 %i chiller alarms (Telegram)
 After=network-online.target lab5015-chiller-server@%i.service
 
 [Service]
-ExecStart=%h/.local/bin/lab5015-chiller-alarms --chiller %i --log chiller_alarms.log
+ExecStart=%h/.local/bin/lab5015-chiller-alarms --chiller %i --period 5 --log chiller_alarms.log
 Restart=on-failure
 RestartSec=10
 

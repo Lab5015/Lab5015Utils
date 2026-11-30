@@ -186,7 +186,7 @@ def main(argv=None):
     p.add_argument("--chiller", choices=CHILLERS, default="smc", help="chiller type (default %(default)s)")
     p.add_argument("--address", help="chiller server address (default: the one in config.py)")
     p.add_argument("--log", default="", help="data log file name (in <state dir>/alarms unless absolute)")
-    p.add_argument("--period", type=float, default=0.5, help="check period [s] (default %(default)s)")
+    p.add_argument("--period", type=float, default=5.0, help="check period [s] (default %(default)s)")
     p.add_argument("--press-low", type=float, default=0.10, help="SMC low pressure alarm [MPa] (default %(default)s)")
     p.add_argument("--press-high", type=float, default=0.35,
                    help="SMC high pressure alarm [MPa] (default %(default)s)")
