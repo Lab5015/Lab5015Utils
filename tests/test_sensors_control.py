@@ -156,7 +156,7 @@ def test_aldo_main_follows_aldo_ps(monkeypatch):
     ps = FakePS(state=1)
     ps.V = 46.0
     monkeypatch.setattr(bias, "ALDO_PS", PS_2231A)
-    monkeypatch.setattr(bias, "open_aldo", lambda p: (opened.append(p), ps)[1])
+    monkeypatch.setattr(bias, "open_ps", lambda p: (opened.append(p), ps)[1])
     opened = []
     assert bias.aldo_main(["--power", "1", "--no-monitor", "--ch", "CH1"]) == 0
     assert opened == [("2231A", "ASRL/dev/fake::INSTR", "CH1")] and ps.log == []
@@ -164,19 +164,42 @@ def test_aldo_main_follows_aldo_ps(monkeypatch):
 
 def test_aldo_ps_validation():
     with pytest.raises(ValueError):
-        bias.open_aldo(("2400", "x"))
+        bias.open_ps(("2400", "x"))
     with pytest.raises(ValueError):
-        bias.open_aldo(("2231A", "x"))  # channel missing
+        bias.open_ps(("2231A", "x"))  # channel missing
 
 
 def test_febd_led_use_configured_supplies(monkeypatch):
     opened = []
 
-    def fake_open(port, channel):
-        opened.append((port, channel))
+    def fake_open(ps):
+        opened.append(ps)
         return FakePS(state=1)
 
-    monkeypatch.setattr(bias, "_open", fake_open)
+    monkeypatch.setattr(bias, "open_ps", fake_open)
     bias.febd_main(["--power", "0"])
     bias.led_main(["--power", "0", "--port", "ASRL/dev/other::INSTR", "--ch", "CH3"])
-    assert opened == [(bias.FEBD_PS, bias.FEBD_CH), ("ASRL/dev/other::INSTR", "CH3")]
+    assert opened == [bias.FEBD_PS, ("2231A", "ASRL/dev/other::INSTR", "CH3")]
+
+
+def test_switch_on_off():
+    ps = FakePS(state=0)
+    bias.switch(1, 12.0, bias.FEBD_PS, 1.0, k=ps)
+    assert ps.log == [("V", 12.0), ("state", 1)]
+    ps.log.clear()
+    bias.switch(1, 12.0, bias.FEBD_PS, 1.0, k=ps)  # already on: only the voltage is set
+    assert ps.log == [("V", 12.0)]
+    ps.log.clear()
+    bias.switch(0, 12.0, bias.FEBD_PS, 1.0, k=ps)
+    assert ps.log == [("V", 0.0), ("state", 0)]
+    ps.log.clear()
+    bias.switch(0, 12.0, bias.FEBD_PS, 1.0, k=ps)  # already off: nothing
+    assert ps.log == []
+
+
+def test_switch_on_2450_configures_first():
+    from test_keithley2450_aldo import Fake2450
+
+    k = Fake2450(output=0)
+    bias.switch(1, 12.0, ("2450", "x"), 0.5, k=k)
+    assert k.actions == ["configure", ("ilimit", 0.5), ("V", 12.0), ("output", 1)]

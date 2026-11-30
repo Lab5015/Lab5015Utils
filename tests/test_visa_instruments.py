@@ -1,6 +1,6 @@
 import pytest
 
-from lab5015utils.errors import CommunicationError
+from lab5015utils.errors import CommunicationError, InstrumentError
 from lab5015utils.instruments.agilent_e3633a import AgilentE3633A
 from lab5015utils.instruments.keithley2231a import Keithley2231A
 from lab5015utils.instruments.keithley2450 import Keithley2450
@@ -31,8 +31,35 @@ def test_keithley2450():
     assert r.written.count("<clear>") == 2  # cleared before each retry
 
 
+class Fake2231A(FakeVisa):
+    """Common output + per-channel enable, as on the real instrument."""
+
+    def __init__(self, master=0, enabled=None, broken=()):
+        super().__init__({})
+        self.master = master
+        self.enabled = dict(enabled or {"CH1": 1, "CH2": 1, "CH3": 1})
+        self.broken = broken  # channels that ignore OUTP:ENAB 1
+        self.ch = "CH1"
+
+    def write(self, command):
+        super().write(command)
+        if command.startswith("INST:SEL "):
+            self.ch = command.split()[1]
+        elif command.startswith("OUTP:ENAB "):
+            if not (self.ch in self.broken and command.endswith("1")):
+                self.enabled[self.ch] = int(command.split()[1])
+        elif command.startswith("OUTP "):
+            self.master = int(command.split()[1])
+
+    def query(self, command):
+        self.queried.append(command)
+        return {"*IDN?": "Keithley instruments, 2231A-30-3", "MEAS:VOLT?": "3.30", "MEAS:CURR?": "0.120",
+                "OUTP?": str(self.master), "OUTP:ENAB?": str(self.enabled[self.ch]),
+                "SYST:ERR?": '-200, "Execution error"'}[command] + "\n"
+
+
 def test_keithley2231a_channels():
-    r = FakeVisa({"MEAS:VOLT?": "3.30", "MEAS:CURR?": "0.120", "OUTP?": "0"})
+    r = Fake2231A()
     k = Keithley2231A("fake", chName="CH2", resource=r)
     assert r.written == ["SYSTem:REMote", "INST:SEL CH2"]
     k.set_V(3.3)
@@ -42,6 +69,27 @@ def test_keithley2231a_channels():
     assert k.getChannel() == "CH1"
     with pytest.raises(ValueError):
         k.select_channel("CH9")
+
+
+def test_keithley2231a_output_per_channel():
+    r = Fake2231A(master=0, enabled={"CH1": 0, "CH2": 1, "CH3": 1})
+    k = Keithley2231A("fake", chName="CH1", resource=r)
+    k.set_state(1)  # enables CH1 and switches the common output on
+    assert (r.master, r.enabled["CH1"], k.check_state()) == (1, 1, 1)
+    k.set_state(0)  # only CH1 off: the common output and CH2 stay on
+    assert (r.master, r.enabled) == (1, {"CH1": 0, "CH2": 1, "CH3": 1})
+    assert k.check_state() == 0
+    k.select_channel("CH2")
+    assert k.check_state() == 1
+    k.set_master_state(0)
+    assert k.check_state() == 0
+
+
+def test_keithley2231a_reports_a_channel_that_does_not_switch_on():
+    r = Fake2231A(master=1, enabled={"CH1": 0, "CH2": 1, "CH3": 1}, broken=("CH1",))
+    k = Keithley2231A("fake", chName="CH1", resource=r)
+    with pytest.raises(InstrumentError, match="Execution error"):
+        k.set_state(1)
 
 
 def test_dmm6500_read_channel():

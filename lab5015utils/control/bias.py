@@ -1,44 +1,58 @@
 """Power-up / power-down procedures of the front-end boards.
 
-The supplies are set by the constants below: ALDO on a Keithley 2450 or on a
-Keithley 2231A channel (``ALDO_PS``), FEB-D and LED on Keithley 2231A channels.
-The command line options --port / --ch override the resource and the channel.
+Each supply is set by a constant below (``ALDO_PS``, ``FEBD_PS``, ``LED_PS``):
+``("2450", resource)`` for a Keithley 2450 or ``("2231A", resource, channel)``
+for a channel of a Keithley 2231A. On the command line --port (and --ch for
+the 2231A, --I-limit for the 2450) override it.
 
 Command line::
 
     lab5015-aldo-bias --power 1 --target 46          # ramp, then monitor
-    lab5015-febd-bias --power 1 [--port RESOURCE --ch CH1]
-    lab5015-led-bias  --power 1 --target 3.5 [--port RESOURCE --ch CH2]
+    lab5015-febd-bias --power 1
+    lab5015-led-bias  --power 1 --target 3.5
 """
 import time
 
 from .. import _cli, config
 from ..errors import CommunicationError
 
-# --- Supplies
-# ALDO: ("2450", resource) or ("2231A", resource, channel)
+# --- Supplies: ("2450", resource) or ("2231A", resource, channel)
 ALDO_PS = ("2450", config.KEITHLEY_2450)
 # ALDO_PS = ("2231A", "ASRL/dev/keithley2231A-0::INSTR", "CH1")
+FEBD_PS = ("2231A", "ASRL/dev/keithley2231A-0::INSTR", "CH1")
+LED_PS = ("2231A", "ASRL/dev/keithley2231A-0::INSTR", "CH2")
 
-# FEB-D and LED: Keithley 2231A resource and channel
-FEBD_PS = "ASRL/dev/keithley2231A-1::INSTR"
-FEBD_CH = "CH1"
-LED_PS = "ASRL/dev/keithley2231A-1::INSTR"
-LED_CH = "CH2"
+# current limit [A], used only on a Keithley 2450 (a 2231A keeps its own setting)
+ALDO_I_LIMIT = 0.010
+FEBD_I_LIMIT = 1.0  # to be checked before using a 2450 for the FEB-D
+LED_I_LIMIT = 0.1  # to be checked before using a 2450 for the LED
 
 # pause per 1 V step of the ALDO ramp [s]
 ALDO_STEP_DELAY = {"2450": 0.1, "2231A": 0.5}
 
+MODELS = ("2450", "2231A")
 
-def _open(portname, channel):
+
+def ps_model(ps):
+    """Model of a supply constant: "2450" or "2231A"."""
+    model = str(ps[0]).upper()
+    if model not in MODELS:
+        raise ValueError(f"unknown supply {ps[0]!r}: use '2450' or '2231A'")
+    return model
+
+
+def open_ps(ps):
+    """Open a supply: ``("2450", resource)`` or ``("2231A", resource, channel)``."""
+    model = ps_model(ps)
+    if model == "2450":
+        from ..instruments.keithley2450 import Keithley2450
+
+        return Keithley2450(ps[1])
     from ..instruments.keithley2231a import Keithley2231A
 
-    return Keithley2231A(portname, channel)
-
-
-def print_readings(ps, delay=2.0):
-    time.sleep(delay)
-    print(f"voltage: {ps.meas_V():.2f} V   current: {ps.meas_I():.3f} A")
+    if len(ps) < 3:
+        raise ValueError("the Keithley 2231A needs a channel: ('2231A', resource, 'CH1')")
+    return Keithley2231A(ps[1], ps[2])
 
 
 def _read_iv(ps):
@@ -53,28 +67,7 @@ def _print_iv(voltage, current, end="\n"):
     print(f"   - Voltage: {voltage:6.2f} V   Current: {1000 * current:7.3f} mA", end=end, flush=True)
 
 
-def _aldo_model(ps):
-    model = str(ps[0]).upper()
-    if model not in ALDO_STEP_DELAY:
-        raise ValueError(f"unknown ALDO supply {ps[0]!r}: use '2450' or '2231A'")
-    return model
-
-
-def open_aldo(ps=ALDO_PS):
-    """Open the ALDO supply: ``("2450", resource)`` or ``("2231A", resource, channel)``."""
-    model = _aldo_model(ps)
-    if model == "2450":
-        from ..instruments.keithley2450 import Keithley2450
-
-        return Keithley2450(ps[1])
-    from ..instruments.keithley2231a import Keithley2231A
-
-    if len(ps) < 3:
-        raise ValueError("the Keithley 2231A needs a channel: ('2231A', resource, 'CH1')")
-    return Keithley2231A(ps[1], ps[2])
-
-
-def aldo_bias(power, target=46, k=None, ps=ALDO_PS, i_limit=0.010, nplc=0.1, step=1, step_delay=None,
+def aldo_bias(power, target=46, k=None, ps=ALDO_PS, i_limit=ALDO_I_LIMIT, nplc=0.1, step=1, step_delay=None,
               threshold=0.1):
     """Ramp the ALDO bias in ``step`` V steps on the supply ``ps`` (see ALDO_PS).
 
@@ -88,11 +81,11 @@ def aldo_bias(power, target=46, k=None, ps=ALDO_PS, i_limit=0.010, nplc=0.1, ste
     ``k`` is an already open supply (``ps`` is then used only for the defaults).
     Returns the supply object (to monitor it afterwards).
     """
-    model = _aldo_model(ps)
+    model = ps_model(ps)
     if step_delay is None:
         step_delay = ALDO_STEP_DELAY[model]
     if k is None:
-        k = open_aldo(ps)
+        k = open_ps(ps)
     state = k.check_state()
     if state:
         current, voltage = _read_iv(k)
@@ -153,63 +146,91 @@ def monitor(k, period=0.2):
         print()
 
 
-def febd_bias(power, voltage=12.0, portname=FEBD_PS, channel=FEBD_CH):
-    """Set the FEB-D supply to ``voltage`` (power=1) or to 0 V (power=0); the output stays on."""
-    ps = _open(portname, channel)
-    try:
-        print(f"current voltage is {ps.meas_V():.2f} V")
-        print("ramping up..." if power else "ramping down...")
-        ps.set_V(voltage if power else 0.0)
-        ps.set_state(1)
-        time.sleep(1.0)
-        print_readings(ps, delay=0.1)
-    finally:
-        ps.close()
+def switch(power, voltage, ps, i_limit, k=None, nplc=1.0):
+    """Set ``voltage`` and switch the output on (power=1), or set 0 V and
+    switch the output off (power=0, nothing done if already off).
 
-
-def led_bias(power, target=0.0, portname=LED_PS, channel=LED_CH):
-    """Set the LED supply to ``target`` V (power=1) or to 0 V (power=0)."""
-    ps = _open(portname, channel)
+    On a 2231A only its channel is switched; on a 2450 the instrument is
+    configured (source voltage, current limit ``i_limit``) before switching it on.
+    """
+    own = k is None
+    if own:
+        k = open_ps(ps)
     try:
-        state = ps.check_state()
+        state = k.check_state()
+        print(">> Output", "ON" if state else "OFF")
         if power:
-            ps.set_V(float(target))
+            if not state and hasattr(k, "configure_source_V"):  # Keithley 2450
+                k.configure_source_V(nplc=nplc)
+                k.set_I_limit(i_limit)
+            print(f">> Setting {voltage} V")
+            k.set_V(voltage)
             time.sleep(0.2)
-            if state == 0:
-                ps.set_state(1)
-        elif state == 1:
-            ps.set_V(0.0)
-            time.sleep(0.2)
+            if not state:
+                k.set_state(1)
+        elif state:
+            print(">> Setting 0 V and switching off")
+            k.set_V(0.0)
+            time.sleep(0.5)
+            k.set_state(0)
         else:
-            print("do nothing")
+            print(">> Already off: doing nothing")
             return
-        print(ps.check_state(), ps.meas_V(), ps.meas_I())
+        time.sleep(1.0)
+        if k.check_state():
+            current, measured = _read_iv(k)
+            print(">> Output ON")
+            _print_iv(measured, current)
+        else:
+            print(">> Output OFF")
     finally:
-        ps.close()
+        if own:
+            k.close()
+
+
+def febd_bias(power, voltage=12.0, ps=FEBD_PS, i_limit=FEBD_I_LIMIT):
+    """FEB-D: ``voltage`` and output on (power=1), or 0 V and output off (power=0)."""
+    switch(power, voltage, ps, i_limit)
+
+
+def led_bias(power, target=0.0, ps=LED_PS, i_limit=LED_I_LIMIT):
+    """LED: ``target`` V and output on (power=1), or 0 V and output off (power=0)."""
+    switch(power, float(target), ps, i_limit)
+
+
+def _supply_options(p, ps, i_limit):
+    """Add --port, and --ch (2231A) or --I-limit (2450); return the model."""
+    model = ps_model(ps)
+    p.add_argument("--port", default=ps[1], help="VISA resource (default %(default)s)")
+    if model == "2231A":
+        p.add_argument("--ch", default=ps[2] if len(ps) > 2 else None, help="channel (default %(default)s)")
+    else:
+        p.add_argument("--I-limit", type=float, default=i_limit, help="current limit [A] (default %(default)s)")
+    return model
+
+
+def _supply_from_args(model, args):
+    return (model, args.port, args.ch) if model == "2231A" else (model, args.port)
 
 
 @_cli.main_wrapper
 def aldo_main(argv=None):
-    model = _aldo_model(ALDO_PS)
+    model = ps_model(ALDO_PS)
     p = _cli.parser("Ramp the ALDO bias up or down (does nothing if already in the requested state), "
                     f"then monitor it. Supply: Keithley {model} (ALDO_PS in control/bias.py)")
     p.add_argument("--power", type=_cli.bool01, default=0, help="1: ramp up, 0: ramp down")
     p.add_argument("--target", type=int, default=46, help="target voltage [V] (default %(default)s)")
-    p.add_argument("--port", default=ALDO_PS[1], help="VISA resource (default %(default)s)")
-    if model == "2231A":
-        p.add_argument("--ch", default=ALDO_PS[2] if len(ALDO_PS) > 2 else None,
-                       help="channel (default %(default)s)")
-    else:
-        p.add_argument("--I-limit", type=float, default=0.010, help="current limit [A] (default %(default)s)")
+    _supply_options(p, ALDO_PS, ALDO_I_LIMIT)
+    if model == "2450":
         p.add_argument("--nplc", type=float, default=0.1, help="NPLC (default %(default)s)")
     p.add_argument("--step-delay", type=float, default=ALDO_STEP_DELAY[model],
                    help="pause per 1 V step [s] (default %(default)s)")
     p.add_argument("--no-monitor", action="store_true", help="exit after the ramp instead of monitoring")
     args = p.parse_args(argv)
     _cli.setup_logging(args.verbose)
-    ps = (model, args.port, args.ch) if model == "2231A" else (model, args.port)
+    ps = _supply_from_args(model, args)
     extra = {} if model == "2231A" else dict(i_limit=args.I_limit, nplc=args.nplc)
-    k = open_aldo(ps)
+    k = open_ps(ps)
     try:
         try:
             aldo_bias(args.power, args.target, k=k, ps=ps, step_delay=args.step_delay, **extra)
@@ -224,24 +245,25 @@ def aldo_main(argv=None):
 
 @_cli.main_wrapper
 def febd_main(argv=None):
-    p = _cli.parser("Switch the FEB-D supply (12 V) on or off")
-    p.add_argument("--power", type=_cli.bool01, default=0, help="1: 12 V, 0: 0 V")
-    p.add_argument("--port", default=FEBD_PS, help="VISA resource (default %(default)s)")
-    p.add_argument("--ch", default=FEBD_CH, help="channel (default %(default)s)")
+    model = ps_model(FEBD_PS)
+    p = _cli.parser(f"Switch the FEB-D supply (12 V) on or off. Supply: Keithley {model} "
+                    "(FEBD_PS in control/bias.py)")
+    p.add_argument("--power", type=_cli.bool01, default=0, help="1: 12 V and output on, 0: 0 V and output off")
+    _supply_options(p, FEBD_PS, FEBD_I_LIMIT)
     args = p.parse_args(argv)
     _cli.setup_logging(args.verbose)
-    febd_bias(args.power, portname=args.port, channel=args.ch)
+    febd_bias(args.power, ps=_supply_from_args(model, args), i_limit=getattr(args, "I_limit", FEBD_I_LIMIT))
     return 0
 
 
 @_cli.main_wrapper
 def led_main(argv=None):
-    p = _cli.parser("Set the LED bias")
-    p.add_argument("--power", type=_cli.bool01, default=0, help="1: set target, 0: set 0 V")
+    model = ps_model(LED_PS)
+    p = _cli.parser(f"Set the LED bias. Supply: Keithley {model} (LED_PS in control/bias.py)")
+    p.add_argument("--power", type=_cli.bool01, default=0, help="1: target and output on, 0: 0 V and output off")
     p.add_argument("--target", type=float, default=0.0, help="LED voltage [V]")
-    p.add_argument("--port", default=LED_PS, help="VISA resource (default %(default)s)")
-    p.add_argument("--ch", default=LED_CH, help="channel (default %(default)s)")
+    _supply_options(p, LED_PS, LED_I_LIMIT)
     args = p.parse_args(argv)
     _cli.setup_logging(args.verbose)
-    led_bias(args.power, args.target, portname=args.port, channel=args.ch)
+    led_bias(args.power, args.target, ps=_supply_from_args(model, args), i_limit=getattr(args, "I_limit", LED_I_LIMIT))
     return 0

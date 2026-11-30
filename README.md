@@ -55,7 +55,7 @@ Control loops and procedures:
 | SiPM power PD loop (Keithley 2231A) | `control.sipm_power_pid` | `lab5015-sipm-power-pid --target 0.435` |
 | SiPM temperature PD loop (TEC on Keithley 2450) | `control.sipm_temp_pid` | `lab5015-sipm-temp-pid --target 22` |
 | ALDO bias (Keithley 2450 or 2231A channel, then monitoring) | `control.bias` | `lab5015-aldo-bias --power 1 --target 46` |
-| FEB-D / LED bias (Keithley 2231A) | `control.bias` | `lab5015-febd-bias`, `lab5015-led-bias` |
+| FEB-D / LED bias (Keithley 2231A channel or 2450) | `control.bias` | `lab5015-febd-bias`, `lab5015-led-bias` |
 | SMC pressure alarms (Telegram) | `alarms.smc_alarms` | `lab5015-smc-alarms --log smc_alarms.log` |
 | SMC Telegram bot | `alarms.telegram_bot` | `lab5015-telegram-bot` |
 
@@ -119,9 +119,9 @@ sudo loginctl enable-linger $USER    # keep them running without a login
 
 * Default addresses and device names: `lab5015utils/config.py` (every class and
   command also accepts the address as argument).
-* Which supply/channel powers what: the `*_PS` / `*_CH` constants at the top of
-  `control/bias.py` (`ALDO_PS` = `("2450", resource)` or `("2231A", resource, channel)`,
-  `FEBD_PS`/`FEBD_CH`, `LED_PS`/`LED_CH`),
+* Which supply/channel powers what: the constants at the top of
+  `control/bias.py` (`ALDO_PS`, `FEBD_PS`, `LED_PS`, each `("2450", resource)` or
+  `("2231A", resource, channel)`, plus the `*_I_LIMIT` used on a 2450),
   `control/sipm_power_pid.py` (`SIPM_PS`, `SIPM_CH`) and
   `control/sipm_temp_pid.py` (`TEC_PS`); `--port` / `--ch` override them.
 * Runtime state (last chiller state, HDR50 zero offset, Arduino stage angle,
