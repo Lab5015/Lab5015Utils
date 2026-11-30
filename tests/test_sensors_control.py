@@ -136,7 +136,7 @@ def test_aldo_ramp_up_combined(monkeypatch):
 
     monkeypatch.setattr(bias, "_open", fake_open)
     bias.aldo_bias(power=1, target=45, combine_ps=True)
-    first, second = supplies[bias.ALDO_PS], supplies[bias.SECOND_PS]
+    first, second = supplies[bias.ALDO_PS], supplies[bias.FEBD_PS]
     assert [v for k, v in first.log if k == "V"][-1] == 22
     assert [v for k, v in second.log if k == "V"][-1] == 23
 

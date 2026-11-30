@@ -16,7 +16,7 @@ from .. import _cli, config
 from ..errors import CommunicationError
 
 ALDO_PS = "ASRL/dev/keithley2231A-0::INSTR"
-SECOND_PS = "ASRL/dev/keithley2231A-1::INSTR"
+FEBD_PS = "ASRL/dev/keithley2231A-1::INSTR"  # CH1: FEB-D, CH2: LED
 
 
 def _open(portname, channel):
@@ -126,7 +126,7 @@ def aldo_bias_2231a(power, target=46, combine_ps=False, threshold=0.1):
     """Ramp the ALDO bias up to ``target`` V (power=1) or down to 0 V (power=0)
     in 1 V steps. With ``combine_ps`` the voltage is split between two supplies
     in series (target/2 each, the second one taking the extra volt if odd)."""
-    supplies = [(ALDO_PS, "CH1"), (SECOND_PS, "CH1")] if combine_ps else [(ALDO_PS, "CH1")]
+    supplies = [(ALDO_PS, "CH1"), (FEBD_PS, "CH1")] if combine_ps else [(ALDO_PS, "CH1")]
     for index, (portname, channel) in enumerate(supplies):
         ps = _open(portname, channel)
         try:
@@ -148,7 +148,7 @@ def aldo_bias_2231a(power, target=46, combine_ps=False, threshold=0.1):
 
 def febd_bias(power, voltage=12.0):
     """Set the FEB-D supply to ``voltage`` (power=1) or to 0 V (power=0); the output stays on."""
-    ps = _open(SECOND_PS, "CH1")
+    ps = _open(FEBD_PS, "CH1")
     try:
         print(f"current voltage is {ps.meas_V():.2f} V")
         print("ramping up..." if power else "ramping down...")
@@ -162,7 +162,7 @@ def febd_bias(power, voltage=12.0):
 
 def led_bias(power, target=0.0):
     """Set the LED supply to ``target`` V (power=1) or to 0 V (power=0)."""
-    ps = _open(SECOND_PS, "CH2")
+    ps = _open(FEBD_PS, "CH2")
     try:
         state = ps.check_state()
         if power:
