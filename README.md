@@ -118,6 +118,10 @@ sudo loginctl enable-linger $USER    # keep them running without a login
 
 * Default addresses and device names: `lab5015utils/config.py` (every class and
   command also accepts the address as argument).
+* Which supply/channel powers what: the `*_PS` / `*_CH` constants at the top of
+  `control/bias.py` (`ALDO_PS`, `ALDO_2231A_*`, `FEBD_*`, `LED_*`),
+  `control/sipm_power_pid.py` (`SIPM_PS`, `SIPM_CH`) and
+  `control/sipm_temp_pid.py` (`TEC_PS`); `--port` / `--ch` override them.
 * Runtime state (last chiller state, HDR50 zero offset, Arduino stage angle,
   alarm logs): `~/.local/state/lab5015utils/` (`$LAB5015_STATE_DIR`).
 * Telegram: token in `$TELEGRAM_TOKEN` or in `~/.config/lab5015utils/.env`

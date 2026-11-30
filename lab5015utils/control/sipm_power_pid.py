@@ -12,6 +12,10 @@ from simple_pid import PID
 
 from .. import _cli, config
 
+# SiPM supply: VISA resource and channel
+SIPM_PS = config.KEITHLEY_2231A
+SIPM_CH = "CH1"
+
 
 class SipmPowerController:
     """PD controller of the SiPM power.
@@ -19,7 +23,7 @@ class SipmPowerController:
     Args:
         target: power [W].
         ps: a Keithley2231A (or compatible) already on the right channel;
-            by default a Keithley2231A on CH1 is opened.
+            by default SIPM_PS / SIPM_CH is opened.
         cable_resistance: resistance of the cable [Ohm], subtracted from the power.
     """
 
@@ -31,7 +35,7 @@ class SipmPowerController:
         if ps is None:
             from ..instruments.keithley2231a import Keithley2231A
 
-            ps = Keithley2231A(config.KEITHLEY_2231A, chName="CH1")
+            ps = Keithley2231A(SIPM_PS, chName=SIPM_CH)
         self.sipm = ps
         self.min_voltage = min_voltage
         self.max_voltage = max_voltage
@@ -92,8 +96,8 @@ class SipmPowerController:
 def main(argv=None):
     p = _cli.parser("SiPM power PD loop on a Keithley 2231A channel")
     p.add_argument("--target", type=float, default=0.435, help="power [W] (default %(default)s)")
-    p.add_argument("--port", default=config.KEITHLEY_2231A, help="VISA resource (default %(default)s)")
-    p.add_argument("--channel", default="CH1")
+    p.add_argument("--port", default=SIPM_PS, help="VISA resource (default %(default)s)")
+    p.add_argument("--ch", "--channel", dest="channel", default=SIPM_CH, help="channel (default %(default)s)")
     p.add_argument("--period", type=float, default=1.0, help="loop period [s]")
     args = p.parse_args(argv)
     _cli.setup_logging(args.verbose)

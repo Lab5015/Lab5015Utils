@@ -135,8 +135,8 @@ def test_aldo_ramp_up_combined(monkeypatch):
         return supplies[port]
 
     monkeypatch.setattr(bias, "_open", fake_open)
-    bias.aldo_bias(power=1, target=45, combine_ps=True)
-    first, second = supplies[bias.ALDO_PS], supplies[bias.FEBD_PS]
+    bias.aldo_bias_2231a(power=1, target=45, combine_ps=True)
+    first, second = supplies[bias.ALDO_2231A_PS], supplies[bias.ALDO_2231A_COMBINE_PS]
     assert [v for k, v in first.log if k == "V"][-1] == 22
     assert [v for k, v in second.log if k == "V"][-1] == 23
 
@@ -145,5 +145,19 @@ def test_aldo_ramp_down(monkeypatch):
     ps = FakePS(state=1)
     ps.V = 3.4
     monkeypatch.setattr(bias, "_open", lambda port, ch: ps)
-    bias.aldo_bias(power=0)
+    bias.aldo_bias_2231a(power=0)
     assert [v for k, v in ps.log if k == "V"] == [3, 2, 1, 0]
+
+
+def test_febd_led_use_configured_supplies(monkeypatch):
+    opened = []
+
+    def fake_open(port, channel):
+        opened.append((port, channel))
+        return FakePS(state=1)
+
+    monkeypatch.setattr(bias, "_open", fake_open)
+    bias.febd_main(["--power", "0"])
+    bias.led_main(["--power", "0", "--port", "ASRL/dev/other::INSTR", "--ch", "CH3"])
+    assert opened == [(bias.FEBD_PS, bias.FEBD_CH), ("ASRL/dev/other::INSTR", "CH3")]
+    assert bias.aldo_bias is bias.aldo_bias_2450

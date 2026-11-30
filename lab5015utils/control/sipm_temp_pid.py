@@ -16,6 +16,8 @@ from ..errors import Lab5015Error
 from ..sensors.arduino_temp import read_arduino_temp
 
 SIPM_TEMP_FIELD = 4
+# TEC supply (Keithley 2450, single channel): VISA resource
+TEC_PS = config.KEITHLEY_2450
 
 
 class SipmTempController:
@@ -23,7 +25,7 @@ class SipmTempController:
 
     Args:
         target: temperature [C].
-        tec: a Keithley2450 (or compatible); opened with the default address if None.
+        tec: a Keithley2450 (or compatible); TEC_PS is opened if None.
     """
 
     def __init__(self, target=25.0, tec=None, kp=-0.25, ki=0.0, kd=-1.0, output_limit=2.0,
@@ -34,7 +36,7 @@ class SipmTempController:
         if tec is None:
             from ..instruments.keithley2450 import Keithley2450
 
-            tec = Keithley2450(config.KEITHLEY_2450)
+            tec = Keithley2450(TEC_PS)
         self.TEC = tec
         self.min_voltage = min_voltage
         self.max_voltage = max_voltage
@@ -95,7 +97,7 @@ def read_sipm_temp_retry(port, retry_delay=2.0):
 def main(argv=None):
     p = _cli.parser("SiPM temperature PD loop on the TEC (Keithley 2450 + Arduino sensor)")
     p.add_argument("--target", type=float, default=22.0, help="temperature [C] (default %(default)s)")
-    p.add_argument("--port", default=config.KEITHLEY_2450, help="Keithley 2450 VISA resource")
+    p.add_argument("--port", default=TEC_PS, help="Keithley 2450 VISA resource (default %(default)s)")
     p.add_argument("--arduino", default=config.ARDUINO_TEMP, help="Arduino serial device")
     p.add_argument("--period", type=float, default=2.0, help="loop period [s]")
     args = p.parse_args(argv)
