@@ -1,0 +1,88 @@
+import pytest
+
+from lab5015utils.errors import InstrumentError
+from lab5015utils.instruments.agilent_e3633a import AgilentE3633A
+from lab5015utils.instruments.keithley2231a import Keithley2231A
+from lab5015utils.instruments.keithley2450 import Keithley2450
+from lab5015utils.instruments.keithley_dmm6500 import KeithleyDMM6500
+from lab5015utils.instruments.pilas import PiLas
+from lab5015utils.instruments.rto6 import RTO6
+
+from conftest import FakeSerial, FakeVisa
+
+
+def test_keithley2450():
+    r = FakeVisa({":MEASure:VOLT?": "12.5,1.234", ":MEASure:CURR?": "3e-3", "FETCh?": "13.1,2e-3,1.5",
+                  "OUTP?": "1"})
+    k = Keithley2450("fake", resource=r)
+    assert r.written == [':TRAC:CLE "defbuffer1"']
+    assert k.meas_V() == (12.5, 1.234)
+    assert k.meas_IV() == (13.1, 2e-3, 1.5)
+    assert k.check_state() == 1
+    k.set_V(1.5)
+    k.set_I(0.1)
+    k.set_4wire(0)
+    k.set_4wire("1")
+    k.set_state(1)
+    assert r.written[1:] == ["SOUR:VOLT 1.5", "SOUR:VOLT:ILIMIT 0.1", "SENS:CURR:RSEN OFF",
+                             "SENS:CURR:RSEN ON", "OUTP 1"]
+    with pytest.raises(InstrumentError):
+        k.meas_I()  # answer has a single field
+
+
+def test_keithley2231a_channels():
+    r = FakeVisa({"MEAS:VOLT?": "3.30", "MEAS:CURR?": "0.120", "OUTP?": "0"})
+    k = Keithley2231A("fake", chName="CH2", resource=r)
+    assert r.written == ["SYSTem:REMote", "INST:SEL CH2"]
+    k.set_V(3.3)
+    assert r.written[-1] == "APPL CH2,3.3"
+    assert (k.meas_V(), k.meas_I(), k.check_state()) == (3.3, 0.12, 0)
+    k.selectChannel("CH1")
+    assert k.getChannel() == "CH1"
+    with pytest.raises(ValueError):
+        k.select_channel("CH9")
+
+
+def test_dmm6500_read_channel():
+    r = FakeVisa({"*IDN?": "KEITHLEY,DMM6500", ":READ?": "0.0123"})
+    dmm = KeithleyDMM6500("fake", resource=r)
+    assert r.written[:2] == ["*RST", ':TRAC:CLE "defbuffer1"']
+    assert dmm.read_channel(4) == 0.0123
+    assert r.written[-1] == "ROUTe:CLOSE (@4)"
+    r2 = FakeVisa({"*IDN?": "x"})
+    KeithleyDMM6500("fake", reset=False, resource=r2)
+    assert "*RST" not in r2.written
+
+
+def test_pilas_returns_answers_and_converts_tune():
+    r = FakeVisa(lambda cmd: f"ack {cmd}\n")
+    las = PiLas("fake", resource=r)
+    assert las.set_tune(50) == "ack tune=500"
+    assert las.set_freq("50000") == "ack f=50000"
+    assert las.set_state(1) == "ack ld=1"
+    assert las.check_state() == "ack ld?"
+
+
+def test_rto6_waits_with_opc():
+    r = FakeVisa({"*IDN?": "Rohde&Schwarz,RTO6", "SINGle; *OPC?": "1", "CHANnel1:WAV1:HISTory:PLAY; *OPC?": "1"})
+    scope = RTO6("fake", resource=r)
+    scope.acquire_history(100, export_path=r"C:\data\x.bin")
+    assert "SINGle; *OPC?" in r.queried
+    assert 'EXPort:WAVeform:NAME "C:\\data\\x.bin"' in r.written
+    assert "CHANnel1:WAV1:HISTory:STARt -99" in r.written
+    assert "REFCurve1:CLEar" in r.written
+
+
+def test_agilent():
+    def respond(data):
+        cmd = data.decode().strip()
+        return {"MEAS:CURR?": [b"0.5\r\n"], "MEAS:VOLT?": [b"5.0\r\n"], "OUTP?": [b"1\r\n"]}.get(cmd, [])
+
+    port = FakeSerial(respond)
+    ps = AgilentE3633A(serial_port=port)
+    ps.set_V(5)
+    ps.set_range("high")
+    assert (ps.meas_I(), ps.meas_V(), ps.check_state()) == (0.5, 5.0, 1)
+    assert port.written[:4] == [b"SYSTem:REMote\r\n", b"*CLS\r\n", b"APPL 5.0\r\n", b"VOLT:RANG HIGH\r\n"]
+    with pytest.raises(ValueError):
+        ps.set_range("MEDIUM")

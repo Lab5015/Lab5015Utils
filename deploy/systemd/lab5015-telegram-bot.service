@@ -1,0 +1,12 @@
+[Unit]
+Description=Lab5015 SMC chiller Telegram bot
+After=network-online.target
+After=lab5015-smc-server.service
+
+[Service]
+ExecStart=%h/.local/bin/lab5015-telegram-bot
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

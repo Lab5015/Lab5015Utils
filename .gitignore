@@ -37,3 +37,14 @@
 
 # HTCondor files
 *.sub
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# local secrets
+.env

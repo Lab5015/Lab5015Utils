@@ -1,0 +1,11 @@
+[Unit]
+Description=Lab5015 XY moving table ZMQ server
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/lab5015-table-server --device /dev/ttyUSB0 --port 5060
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

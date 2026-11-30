@@ -1,0 +1,11 @@
+[Unit]
+Description=Lab5015 SMC chiller ZMQ server
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/lab5015-smc-server --device /dev/ttyS0 --port 5050
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,132 @@
+import subprocess
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from lab5015utils.control import bias
+from lab5015utils.control.sipm_power_pid import SipmPowerController
+from lab5015utils.control.sipm_temp_pid import SipmTempController
+from lab5015utils.errors import SensorError
+from lab5015utils.sensors import box_temp
+from lab5015utils.sensors.arduino_temp import parse_arduino_line, read_arduino_temp
+
+from conftest import FakeSerial
+
+
+def logger_line(age_s):
+    t = (datetime.now() - timedelta(seconds=age_s)).strftime("%Y-%m-%d %H:%M:%S")
+    return f"{t} 21.0 40 22.0 41 23.0 42 24.0 43 25.0 44\n"
+
+
+def fake_run(stdout, returncode=0):
+    return lambda *a, **k: SimpleNamespace(stdout=stdout, stderr="boom", returncode=returncode)
+
+
+def test_box_temp_average(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", fake_run(logger_line(5)))
+    assert box_temp.read_box_temp("big") == pytest.approx(23.0)
+
+
+def test_box_temp_stale_is_detected(monkeypatch):
+    # the old code compared (file_time - now), so stale data was never detected
+    monkeypatch.setattr(subprocess, "run", fake_run(logger_line(600)))
+    with pytest.raises(SensorError, match="old"):
+        box_temp.read_box_temp("big")
+
+
+def test_box_temp_errors(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", fake_run("", returncode=255))
+    with pytest.raises(ValueError, match="ssh"):
+        box_temp.read_box_temp("big")
+    monkeypatch.setattr(subprocess, "run", fake_run("garbage"))
+    with pytest.raises(SensorError):
+        box_temp.read_box_temp("big")
+    with pytest.raises(SensorError):
+        box_temp.read_box_temp("small")
+
+
+def test_arduino_temp():
+    port = FakeSerial(lambda d: [b"T 1 2 3 24.5 5 21.0\r\n"])
+    port.buffer = [b"boot\r\n"]
+    assert read_arduino_temp(serial_port=port) == ["T", "1", "2", "3", "24.5", "5", "21.0"]
+    assert port.written == [b"1\r\n"]
+    assert parse_arduino_line("a b c d e f -3270.0")[6] == pytest.approx(str(3270.0 - 3276.80))
+    with pytest.raises(SensorError):
+        parse_arduino_line("1 2 3")
+
+
+class FakePS:
+    def __init__(self, state=0):
+        self.state = state
+        self.V = 0.0
+        self.I = 0.2
+        self.log = []
+
+    def check_state(self):
+        return self.state
+
+    def set_state(self, v):
+        self.state = int(v)
+        self.log.append(("state", int(v)))
+
+    def set_V(self, v):
+        self.V = v
+        self.log.append(("V", v))
+
+    def meas_V(self):
+        return self.V
+
+    def meas_I(self):
+        return self.I
+
+    def meas_IV(self):
+        return 0.0, self.I, self.V
+
+    def close(self):
+        pass
+
+
+def test_sipm_power_controller_clamps_and_powers_on():
+    ps = FakePS(state=0)
+    ctrl = SipmPowerController(0.4, ps=ps, debug=False)
+    for _ in range(50):
+        v = ctrl.step()
+        assert 0.0 <= v <= 2.0
+    assert ps.state == 1
+    assert ps.log[:2] == [("V", 0.0), ("state", 1)]
+    ctrl.power_off()
+    assert ps.state == 0
+    with pytest.raises(ValueError):
+        SipmPowerController(5.0, ps=FakePS())
+
+
+def test_sipm_temp_controller():
+    tec = FakePS(state=1)
+    ctrl = SipmTempController(20.0, tec=tec, debug=True)
+    v = ctrl.compute_voltage(25.0)  # too hot -> negative gain -> voltage changes, clamped
+    assert -5.0 <= v <= 5.0
+    with pytest.raises(ValueError):
+        SipmTempController(60.0, tec=FakePS())
+
+
+def test_aldo_ramp_up_combined(monkeypatch):
+    supplies = {}
+
+    def fake_open(port, channel):
+        supplies[port] = FakePS()
+        return supplies[port]
+
+    monkeypatch.setattr(bias, "_open", fake_open)
+    bias.aldo_bias(power=1, target=45, combine_ps=True)
+    first, second = supplies[bias.ALDO_PS], supplies[bias.SECOND_PS]
+    assert [v for k, v in first.log if k == "V"][-1] == 22
+    assert [v for k, v in second.log if k == "V"][-1] == 23
+
+
+def test_aldo_ramp_down(monkeypatch):
+    ps = FakePS(state=1)
+    ps.V = 3.4
+    monkeypatch.setattr(bias, "_open", lambda port, ch: ps)
+    bias.aldo_bias(power=0)
+    assert [v for k, v in ps.log if k == "V"] == [3, 2, 1, 0]

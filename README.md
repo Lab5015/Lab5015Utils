@@ -1,27 +1,152 @@
-# Utils
-Set of utils to drive the lab equipment remotely. The main use cases are
+# Lab5015Utils
 
-### PiLas laser
-Class `PiLas` in `Lab5015_utils.py`
-Allows to turn the laser ON and OFF and change basic parameters such as the tune and the frequency. A script for a quick edit of the settings is also available:
-```
-python3 drivePiLas.py --power=1 --tune=50  --freq=50000
-```
+Python 3 package to drive the Lab5015 equipment remotely (tested on AlmaLinux 9,
+Python 3.12). One module per instrument, each with its class and its
+command-line helper.
 
-### SMC chiller
-Class `SMChiller` in `Lab5015_utils.py`
-Allows to turn the chiller ON and OFF and check and change the temperature. A script for a quick edit of the settings is also available:
-```
-python3 driveChiller.py --power=1 --temp=19.2
+## Installation
+
+```bash
+cd ~/Programs
+git clone https://github.com/Lab5015/Lab5015Utils.git
+cd Lab5015Utils
+pip3 install --user -e ".[thorlabs,test]"
 ```
 
-The following script uses a PD approach to reach and maintain the desired temperature:
-```
-python3 setBoxTemp_PID.py --target 22
+The commands (`lab5015-*`) are installed in `~/.local/bin`, which must be in
+the `PATH`. Serial instruments require the user to be in the `dialout` group:
+
+```bash
+sudo usermod -aG dialout $USER     # then log out and in again
 ```
 
+Run the tests (no hardware needed):
 
-### Bind an instrument to a device name
+```bash
+python3 -m pytest
+```
+
+## Instruments
+
+Every command prints its options with `--help`; `-v` shows the communication.
+
+| Instrument | Module (`lab5015utils.`) | Class | Command |
+|---|---|---|---|
+| SMC chiller | `instruments.smc_chiller` | `SMChiller` (via server), `SMChillerDirect` | `lab5015-smc`, `lab5015-smc-server` |
+| LAUDA chiller | `instruments.lauda_chiller` | `LAUDAChiller` (via server) | `lab5015-lauda`, `lab5015-lauda-server` |
+| PiLas laser | `instruments.pilas` | `PiLas` | `lab5015-pilas` |
+| Keithley 2450 | `instruments.keithley2450` | `Keithley2450` | `lab5015-keithley2450` |
+| Keithley 2231A | `instruments.keithley2231a` | `Keithley2231A` | `lab5015-keithley2231a` |
+| Keithley DMM6500 | `instruments.keithley_dmm6500` | `KeithleyDMM6500` | `lab5015-dmm6500` |
+| Agilent E3633A | `instruments.agilent_e3633a` | `AgilentE3633A` | `lab5015-agilent` |
+| R&S RTO6 | `instruments.rto6` | `RTO6` | `lab5015-rto6` |
+| XY table (grbl) | `instruments.moving_table` | `GrblTable` (via server), `GrblTableDirect` | `lab5015-table`, `lab5015-table-server` |
+| Thorlabs LTS300 | `instruments.thorlabs_lts300` | `LinearStage` | `lab5015-linear-stage` |
+| Thorlabs HDR50 + UMC1 | `instruments.thorlabs_hdr50` | `RotatingStage` | `lab5015-rotating-stage` |
+| Arduino rotating stage | `instruments.arduino_stage` | `ArduinoRotStage` | `lab5015-arduino-stage` |
+| Box temperature | `sensors.box_temp` | `read_box_temp()` | `lab5015-box-temp` |
+| Arduino temperatures | `sensors.arduino_temp` | `read_arduino_temp()` | `lab5015-arduino-temp` |
+
+Control loops and procedures:
+
+| What | Module | Command |
+|---|---|---|
+| Box temperature PD loop on the chiller | `control.box_temp_pid` | `lab5015-box-temp-pid --target 22 [--chiller lauda]` |
+| SiPM power PD loop (Keithley 2231A) | `control.sipm_power_pid` | `lab5015-sipm-power-pid --target 0.435` |
+| SiPM temperature PD loop (TEC on Keithley 2450) | `control.sipm_temp_pid` | `lab5015-sipm-temp-pid --target 22` |
+| ALDO / FEB-D / LED bias | `control.bias` | `lab5015-aldo-bias`, `lab5015-febd-bias`, `lab5015-led-bias` |
+| SMC pressure alarms (Telegram) | `alarms.smc_alarms` | `lab5015-smc-alarms --log smc_alarms.log` |
+| SMC Telegram bot | `alarms.telegram_bot` | `lab5015-telegram-bot` |
+
+Examples:
+
+```bash
+lab5015-pilas --tune 50 --freq 50000 --power 1     # only the given settings are changed
+lab5015-lauda --check-state --water-temp
+lab5015-lauda --set-temp 19.2
+lab5015-keithley2450 --set-V 1.5 --state 1
+lab5015-table --go 10 20
+lab5015-rotating-stage --angle 45
+```
+
+From Python:
+
+```python
+from lab5015utils.instruments.keithley2450 import Keithley2450
+
+with Keithley2450() as k:
+    k.set_V(1.5)
+    k.set_state(1)
+    t, current, voltage = k.meas_IV()
+```
+
+The old `Lab5015_utils.py` still exists as a compatibility module re-exporting
+the classes with their old names (`from Lab5015_utils import SMChiller`).
+
+### Servers
+
+The chillers and the XY table are reached through a ZMQ server that owns the
+serial port, so several programs (scripts, PID loop, alarms, bot) can use the
+instrument at the same time:
+
+```bash
+lab5015-smc-server   --device /dev/ttyS0   --port 5050
+lab5015-lauda-server --device /dev/ttyS0   --port 5050
+lab5015-table-server --device /dev/ttyUSB0 --port 5060   # homes the table at start-up
+```
+
+Clients raise an error after a timeout if the server does not answer, and the
+server always answers (with `ERROR: ...` if the request failed).
+
+To run servers and alarms as services, copy the units in `deploy/systemd/`
+to `~/.config/systemd/user/`, adapt the devices, then:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now lab5015-smc-server lab5015-smc-alarms
+sudo loginctl enable-linger $USER    # keep them running without a login
+```
+
+## Configuration
+
+* Default addresses and device names: `lab5015utils/config.py` (every class and
+  command also accepts the address as argument).
+* Runtime state (last chiller state, HDR50 zero offset, Arduino stage angle,
+  alarm logs): `~/.local/state/lab5015utils/` (`$LAB5015_STATE_DIR`).
+* Telegram: token in `$TELEGRAM_TOKEN` or in `~/.config/lab5015utils/.env`
+  (`TELEGRAM_TOKEN=...`); chats in `$TELEGRAM_CHAT_IDS` (comma separated),
+  default the lab5015 alarm group. The bot answers only these chats.
+* The box temperature is read with `ssh` from the DHT22 logger: key-based
+  (password-less) access to `cern_user@10.0.0.1` is required.
+* The Arduino rotating stage has no encoder: before the first use declare the
+  current angle with `lab5015-arduino-stage --set-angle <deg>`.
+
+## From the old scripts
+
+| Old | New |
+|---|---|
+| `driveChiller.py --check-state` | `lab5015-lauda --check-state` (or `lab5015-smc`) |
+| `driveChiller.py --set-temp --target 19` | `lab5015-lauda --set-temp 19` |
+| `drivePiLas.py --power=1 --tune=50 --freq=50000` | `lab5015-pilas --power 1 --tune 50 --freq 50000` |
+| `pilasQuery.py` | `lab5015-pilas --console` |
+| `driveKeithley2450.py --setV 1 --setState 1 --set4wire 0` | `lab5015-keithley2450 --set-V 1 --state 1 --4wire 0` |
+| `driveKeithley2231A.py --setV 3 --setState 1` | `lab5015-keithley2231a --set-V 3 --state 1` |
+| `driveKeithleyDMM6500.py` | `lab5015-dmm6500 --channel 4` |
+| `driveAgilent.py --setV 5 --setState 1` | `lab5015-agilent --set-V 5 --range HIGH --state 1` |
+| `driveRTO6.py` | `lab5015-rto6 --n-acq 4000` |
+| `driveTable.py -x 10 -y 20` | `lab5015-table --go 10 20` |
+| `setBoxTemp_PID.py --target 22` | `lab5015-box-temp-pid --target 22` |
+| `setSipmPower_PID.py`, `setSipmTemp_PID.py` | `lab5015-sipm-power-pid`, `lab5015-sipm-temp-pid` |
+| `setALDOBias.py`, `setFEBDBias.py`, `setLEDBias.py` | `lab5015-aldo-bias`, `lab5015-febd-bias`, `lab5015-led-bias` |
+| `SMCServer.py`, `LAUDAServer.py`, `tableServer.py` | `lab5015-smc-server`, `lab5015-lauda-server`, `lab5015-table-server` |
+| `SMCAlarms.py`, `SMCRunCommand.py` | `lab5015-smc-alarms`, `lab5015-telegram-bot` |
+| `read_arduinoTemp.py`, `testReadBoxTemp.py` | `lab5015-arduino-temp`, `lab5015-box-temp` |
+| `movableStage/moveToAngleArdino.py --angle 30` | `lab5015-arduino-stage --angle 30` |
+| `ThorlabLinearStage/thorlab_translating.py` | `lab5015-linear-stage` |
+| `ThorlabRotatingStage/thorlab_rotating.py` | `lab5015-rotating-stage` |
+
+## Bind an instrument to a device name
+
 Check instrument characteristics
 ```
 dmesg | grep ttyUSB
@@ -35,4 +160,4 @@ test the change:
 ```
 sudo udevadm trigger
 udevadm test -a -p  $(udevadm info -q path -n /dev/your_device_name)
-
+```

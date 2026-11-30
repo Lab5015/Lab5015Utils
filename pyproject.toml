@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lab5015utils"
+version = "2.0.0"
+description = "Remote control of the Lab5015 equipment"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "pyserial",
+    "pyzmq",
+    "pyvisa",
+    "pyvisa-py",
+    "minimalmodbus>=2",
+    "simple-pid",
+    "requests",
+    "python-decouple",
+]
+
+[project.optional-dependencies]
+thorlabs = ["pylablib"]
+test = ["pytest"]
+
+[project.scripts]
+# chillers
+lab5015-smc = "lab5015utils.instruments.smc_chiller:main"
+lab5015-smc-server = "lab5015utils.instruments.smc_chiller:server_main"
+lab5015-lauda = "lab5015utils.instruments.lauda_chiller:main"
+lab5015-lauda-server = "lab5015utils.instruments.lauda_chiller:server_main"
+# power supplies and measuring instruments
+lab5015-keithley2450 = "lab5015utils.instruments.keithley2450:main"
+lab5015-keithley2231a = "lab5015utils.instruments.keithley2231a:main"
+lab5015-dmm6500 = "lab5015utils.instruments.keithley_dmm6500:main"
+lab5015-agilent = "lab5015utils.instruments.agilent_e3633a:main"
+lab5015-pilas = "lab5015utils.instruments.pilas:main"
+lab5015-rto6 = "lab5015utils.instruments.rto6:main"
+# motion
+lab5015-table = "lab5015utils.instruments.moving_table:main"
+lab5015-table-server = "lab5015utils.instruments.moving_table:server_main"
+lab5015-linear-stage = "lab5015utils.instruments.thorlabs_lts300:main"
+lab5015-rotating-stage = "lab5015utils.instruments.thorlabs_hdr50:main"
+lab5015-arduino-stage = "lab5015utils.instruments.arduino_stage:main"
+# sensors
+lab5015-box-temp = "lab5015utils.sensors.box_temp:main"
+lab5015-arduino-temp = "lab5015utils.sensors.arduino_temp:main"
+# control loops and procedures
+lab5015-box-temp-pid = "lab5015utils.control.box_temp_pid:main"
+lab5015-sipm-power-pid = "lab5015utils.control.sipm_power_pid:main"
+lab5015-sipm-temp-pid = "lab5015utils.control.sipm_temp_pid:main"
+lab5015-aldo-bias = "lab5015utils.control.bias:aldo_main"
+lab5015-febd-bias = "lab5015utils.control.bias:febd_main"
+lab5015-led-bias = "lab5015utils.control.bias:led_main"
+# alarms
+lab5015-smc-alarms = "lab5015utils.alarms.smc_alarms:main"
+lab5015-telegram-bot = "lab5015utils.alarms.telegram_bot:main"
+
+[tool.setuptools]
+py-modules = ["Lab5015_utils", "SerialClient"]
+
+[tool.setuptools.packages.find]
+include = ["lab5015utils*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

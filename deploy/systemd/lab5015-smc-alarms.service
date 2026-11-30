@@ -1,0 +1,12 @@
+[Unit]
+Description=Lab5015 SMC chiller pressure alarms
+After=network-online.target
+After=lab5015-smc-server.service
+
+[Service]
+ExecStart=%h/.local/bin/lab5015-smc-alarms --log smc_alarms.log
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
