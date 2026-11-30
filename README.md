@@ -113,12 +113,20 @@ switched off) and when the water stays more than 3 C from the set temperature
 while the water keeps getting closer to the set value). See `--help`.
 
 To run servers and alarms as services, copy the units in `deploy/systemd/`
-to `~/.config/systemd/user/`, adapt the devices, then:
+to `~/.config/systemd/user/` (adapt the devices if needed), then:
 
 ```bash
+sudo loginctl enable-linger $USER    # once: keep user services running without a login
 systemctl --user daemon-reload
-systemctl --user enable --now lab5015-smc-server lab5015-chiller-alarms
-sudo loginctl enable-linger $USER    # keep them running without a login
+systemctl --user enable --now lab5015-chiller-server@smc lab5015-chiller-alarms@smc
+```
+
+The chiller units are templates (`@smc` or `@lauda`, same serial port and TCP
+port 5050). To swap the chiller:
+
+```bash
+systemctl --user disable --now lab5015-chiller-server@smc lab5015-chiller-alarms@smc
+systemctl --user enable --now lab5015-chiller-server@lauda lab5015-chiller-alarms@lauda
 ```
 
 ## Configuration
