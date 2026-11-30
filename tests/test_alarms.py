@@ -105,15 +105,37 @@ def test_recent_state_change_skips_check(alarm):
 
 def test_communication_alarm_and_recovery(alarm):
     logger, handler = alarm
-    chiller = FakeChiller()
+    chiller = FakeChiller(state=1)
     monitor = smc_monitor(chiller, logger, comm_failures_alarm=3)
+    monitor.step()  # seen running
     chiller.fail = True
     for _ in range(5):
         monitor.step()
-    assert len(handler.messages) == 1 and "not responding" in handler.messages[0]
+    assert len(handler.messages) == 1 and "was running and is not responding" in handler.messages[0]
     chiller.fail = False
     monitor.step()
     assert "responding again" in handler.messages[1]
+
+
+def test_no_communication_alarm_for_a_chiller_switched_off(alarm):
+    logger, handler = alarm
+    never_seen = FakeChiller()
+    never_seen.fail = True
+    monitor = smc_monitor(never_seen, logger, comm_failures_alarm=3)
+    for _ in range(10):
+        monitor.step()
+    off = FakeChiller(state=0)
+    monitor2 = smc_monitor(off, logger, comm_failures_alarm=3)
+    monitor2.step()  # seen off, then mains switched off
+    off.fail = True
+    for _ in range(10):
+        monitor2.step()
+    assert handler.messages == []
+    off.fail = False  # switched on again at the mains: checks resume, no message
+    off.state = 1
+    off.press = 0.5
+    monitor2.step()  # transition seen: checks skipped for the start-up delay
+    assert handler.messages == [] and off.state == 1
 
 
 def test_temperature_warning_then_switch_off(alarm):

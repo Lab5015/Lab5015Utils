@@ -2,8 +2,12 @@
 
 Every ``period`` seconds the chiller is read through its ZMQ server:
 
-* communication: alarm after ``comm_failures_alarm`` failed readings in a
-  row, and a message when the chiller answers again;
+* communication: if the chiller was running at the last good reading, alarm
+  after ``comm_failures_alarm`` failed readings in a row (and a message when
+  it answers again). A chiller that was off, or never answered since the
+  monitor started, is taken as switched off: no alarm, only a log line, and
+  the checks resume by themselves when it answers again. So the alarms can
+  stay enabled for a chiller that is often switched off;
 * pressure (SMC only): if the chiller is running and the pressure is outside
   [low, high], alarm and switch the chiller off;
 * temperature: if the chiller is running and the water stays more than
@@ -81,6 +85,7 @@ class ChillerAlarmMonitor:
         self.comm_failures_alarm = comm_failures_alarm
         self.clock = clock
         self.comm_failures = 0
+        self.comm_alarm_sent = False
         self._reset_temp()
 
     def _reset_temp(self):
@@ -101,12 +106,21 @@ class ChillerAlarmMonitor:
             state, temp, set_temp, press = self._read()
         except Lab5015Error as e:
             self.comm_failures += 1
+            if self.last_state != 1:  # off or never seen: taken as switched off
+                if self.comm_failures == 1:
+                    log.info("%s chiller not answering, taken as switched off: %s", self.name, e)
+                return None
             log.warning("reading failed (%d in a row): %s", self.comm_failures, e)
             if self.comm_failures == self.comm_failures_alarm:
-                self.alarm.error(f"{self.name} chiller not responding ({self.comm_failures} failed readings):\n{e}")
+                self.alarm.error(f"{self.name} chiller was running and is not responding "
+                                 f"({self.comm_failures} failed readings):\n{e}")
+                self.comm_alarm_sent = True
             return None
-        if self.comm_failures >= self.comm_failures_alarm:
+        if self.comm_alarm_sent:
             self.alarm.warning(f"{self.name} chiller is responding again")
+            self.comm_alarm_sent = False
+        elif self.comm_failures:
+            log.info("%s chiller answering again", self.name)
         self.comm_failures = 0
 
         now = datetime.now()

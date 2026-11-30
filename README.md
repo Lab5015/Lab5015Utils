@@ -106,8 +106,9 @@ lab5015-table-server --device /dev/ttyUSB0 --port 5060   # homes the table at st
 Clients raise an error after a timeout if the server does not answer, and the
 server always answers (with `ERROR: ...` if the request failed).
 
-`lab5015-chiller-alarms` (SMC or LAUDA) sends Telegram alarms when the chiller
-does not answer, when the SMC pressure is out of range while running (chiller
+`lab5015-chiller-alarms` (SMC or LAUDA) sends Telegram alarms when a running
+chiller stops answering (a chiller that is off, or switched off at the mains, is
+not an alarm, so the alarms can stay enabled), when the SMC pressure is out of range while running (chiller
 switched off) and when the water stays more than 3 C from the set temperature
 (warning after 10 minutes, chiller switched off after 15; the time restarts
 while the water keeps getting closer to the set value). See `--help`.
