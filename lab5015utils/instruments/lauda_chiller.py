@@ -120,7 +120,7 @@ def main(argv=None):
 def server_main(argv=None):
     p = _cli.parser("ZMQ server relaying requests to the LAUDA chiller serial port")
     p.add_argument("-d", "--device", default=config.LAUDA_SERIAL, help="serial device (default %(default)s)")
-    p.add_argument("-p", "--port", type=int, default=5050, help="TCP port (default %(default)s)")
+    p.add_argument("-p", "--port", type=int, default=config.LAUDA_PORT, help="TCP port (default %(default)s)")
     p.add_argument("--bind", default="*", help="interface to bind (default: all)")
     args = p.parse_args(argv)
     _cli.setup_logging(max(args.verbose, 1))

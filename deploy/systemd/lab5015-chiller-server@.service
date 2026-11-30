@@ -1,10 +1,11 @@
 [Unit]
-# instance: smc or lauda, e.g. systemctl --user enable --now lab5015-chiller-server@smc
+# instance: smc or lauda; installed and enabled by lab5015-deploy according to deploy/chillers.ini
 Description=Lab5015 %i chiller ZMQ server
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/lab5015-%i-server --device /dev/ttyS0 --port 5050
+# serial device and TCP port from chillers.ini
+ExecStart=%h/.local/bin/lab5015-%i-server
 Restart=on-failure
 RestartSec=10
 

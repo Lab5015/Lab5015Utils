@@ -112,26 +112,44 @@ switched off) and when the water stays more than 3 C from the set temperature
 (warning after 10 minutes, chiller switched off after 15; the time restarts
 while the water keeps getting closer to the set value). See `--help`.
 
-To run servers and alarms as services, copy the units in `deploy/systemd/`
-to `~/.config/systemd/user/` (adapt the devices if needed), then:
+### Chiller services and moving a chiller
+
+Where each chiller is connected is written in one file,
+[`deploy/chillers.ini`](deploy/chillers.ini): machine, serial device, TCP port,
+whether it is in use and whether its alarms run, plus the machine of the
+Telegram bot. All the chiller programs read it, so clients find the server by
+themselves (`tcp://127.0.0.1:<port>` on the machine with the chiller,
+`tcp://<host>:<port>` elsewhere) and the bot says where each chiller is.
+
+`lab5015-deploy` sets up the services of the machine it runs on: it installs
+the systemd user units, enables and restarts the server (and alarms) of the
+chillers connected there and the Telegram bot if it runs there, stops the ones
+that now belong to another machine, and prints the sudo commands still needed
+(linger, firewall).
+
+**Moving a chiller** (e.g. the LAUDA to pc-mtd-mib01, the SMC to pc-mtd-qaqc):
+
+1. move the cables (and check the device name, e.g. with udev rules);
+2. edit `deploy/chillers.ini` (`host`, `device`, `port`), commit and push;
+3. on **every** lab machine:
+   ```bash
+   cd ~/Programs/Lab5015Utils && git pull
+   lab5015-deploy --dry-run     # check what will happen
+   lab5015-deploy
+   ```
+4. run the sudo commands it prints, if any (only the first time on a machine).
+
+A chiller not in use: `enabled = no`. Two chillers on the same machine need
+different `device` and `port`. A machine-specific copy in
+`~/.config/lab5015utils/chillers.ini` (or `$LAB5015_CHILLERS`) takes
+precedence over the repository file.
+
+Useful commands:
 
 ```bash
-sudo loginctl enable-linger $USER    # once: keep user services running without a login
-systemctl --user daemon-reload
-systemctl --user enable --now lab5015-chiller-server@smc lab5015-chiller-alarms@smc lab5015-telegram-bot
+systemctl --user status 'lab5015-*'
+tail -f ~/.local/state/lab5015utils/alarms/chiller_alarms.log
 ```
-
-The chiller units are templates (`@smc` or `@lauda`, same serial port and TCP
-port 5050). To swap the chiller:
-
-```bash
-systemctl --user disable --now lab5015-chiller-server@smc lab5015-chiller-alarms@smc
-systemctl --user enable --now lab5015-chiller-server@lauda lab5015-chiller-alarms@lauda
-```
-
-The Telegram bot (`lab5015-telegram-bot.service`) answers for all the chillers
-listed in its `--chiller KIND=ADDRESS` options, saying for each one the machine
-its server runs on: update the addresses there when a chiller is moved.
 
 ## Configuration
 

@@ -7,9 +7,9 @@ Commands: /press (SMC only), /temp, /settemp, /state, /how_is_life, /commands.
 Only the chats in ``TELEGRAM_CHAT_IDS`` (see :mod:`lab5015utils.alarms.telegram`)
 get answers.
 
-Command line::
-
-    lab5015-telegram-bot --chiller smc=tcp://127.0.0.1:5050 --chiller lauda=tcp://pc-mtd-qaqc:5050
+Command line: ``lab5015-telegram-bot`` answers for the enabled chillers of
+``chillers.ini`` (see :mod:`lab5015utils.locations`); ``--chiller KIND=ADDRESS``
+(repeatable) overrides it, e.g. ``--chiller smc=tcp://127.0.0.1:5050``.
 """
 import argparse
 import logging
@@ -18,7 +18,7 @@ import time
 
 import requests
 
-from .. import _cli
+from .. import _cli, locations
 from ..errors import Lab5015Error
 from .chiller_alarms import CHILLERS, open_chiller
 from .telegram import TelegramBot, get_chat_ids
@@ -126,12 +126,17 @@ def main(argv=None):
     p = _cli.parser("Telegram bot for the chillers (SMC and/or LAUDA)")
     p.add_argument("--chiller", type=chiller_spec, action="append", metavar="KIND=ADDRESS",
                    help="chiller and its server, e.g. smc=tcp://127.0.0.1:5050 (can be repeated; "
-                        "default: smc on this machine)")
+                        "default: the enabled chillers in chillers.ini)")
     p.add_argument("--timeout", type=float, default=3.0, help="per-chiller answer timeout [s] (default %(default)s)")
     args = p.parse_args(argv)
     _cli.setup_logging(max(args.verbose, 1))
 
-    specs = args.chiller or [("smc", "tcp://127.0.0.1:5050")]
+    if args.chiller:
+        specs = args.chiller
+    else:
+        loc = locations.load()
+        specs = [(c["kind"], loc.address(c["kind"])) for c in loc.chillers()]
+        log.info("chillers from %s", loc.path)
     chillers = [NamedChiller(kind, address, timeout=args.timeout) for kind, address in specs]
     bot = TelegramBot()
     allowed = set(get_chat_ids())

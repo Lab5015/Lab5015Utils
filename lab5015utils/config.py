@@ -7,14 +7,30 @@ expected to be provided by udev rules on the DAQ machine.
 import os
 from pathlib import Path
 
+# ------------------------------------------------------------------ chillers
+# where they are connected: deploy/chillers.ini (see lab5015utils.locations)
+def _chiller_defaults():
+    from . import locations
+
+    try:
+        loc = locations.load()
+        return {kind: (loc.address(kind), loc.chiller(kind)["device"], loc.chiller(kind)["port"])
+                for kind in locations.CHILLER_KINDS}
+    except Exception as e:  # a broken file must not break every import
+        import logging
+
+        logging.getLogger(__name__).warning("cannot read the chiller locations: %s", e)
+        return {kind: ("tcp://127.0.0.1:5050", "/dev/ttyS0", 5050) for kind in locations.CHILLER_KINDS}
+
+
+_chillers = _chiller_defaults()
+SMC_SERVER, SMC_SERIAL, SMC_PORT = _chillers["smc"]
+LAUDA_SERVER, LAUDA_SERIAL, LAUDA_PORT = _chillers["lauda"]
+
 # ---------------------------------------------------------------- ZMQ servers
-SMC_SERVER = "tcp://127.0.0.1:5050"
-LAUDA_SERVER = "tcp://127.0.0.1:5050"
 TABLE_SERVER = "tcp://127.0.0.1:5060"
 
 # ------------------------------------------------------- direct connections
-SMC_SERIAL = "/dev/ttyS0"
-LAUDA_SERIAL = "/dev/ttyS0"
 PILAS = "ASRL/dev/pilas::INSTR"
 KEITHLEY_2450 = "TCPIP0::100.100.100.7::INSTR"
 KEITHLEY_DMM6500 = "TCPIP0::100.100.100.9::INSTR"

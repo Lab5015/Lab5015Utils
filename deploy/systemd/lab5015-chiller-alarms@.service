@@ -1,5 +1,5 @@
 [Unit]
-# instance: smc or lauda, e.g. systemctl --user enable --now lab5015-chiller-alarms@smc
+# instance: smc or lauda; installed and enabled by lab5015-deploy according to deploy/chillers.ini
 Description=Lab5015 %i chiller alarms (Telegram)
 After=network-online.target lab5015-chiller-server@%i.service
 
