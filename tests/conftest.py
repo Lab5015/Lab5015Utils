@@ -12,6 +12,8 @@ def state_dir(tmp_path, monkeypatch):
     """Every test gets its own state directory."""
     d = tmp_path / "state"
     monkeypatch.setenv("LAB5015_STATE_DIR", str(d))
+    monkeypatch.setenv("LAB5015_VAR_DIR", str(tmp_path / "var"))
+    monkeypatch.setenv("LAB5015_SETUP", str(tmp_path / "no-lab.ini"))
     monkeypatch.setenv("LAB5015_CONFIG_DIR", str(tmp_path / "config"))
     return d
 

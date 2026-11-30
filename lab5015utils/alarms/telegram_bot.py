@@ -8,7 +8,7 @@ Only the chats in ``TELEGRAM_CHAT_IDS`` (see :mod:`lab5015utils.alarms.telegram`
 get answers.
 
 Command line: ``lab5015-telegram-bot`` answers for the enabled chillers of
-``chillers.ini`` (see :mod:`lab5015utils.locations`); ``--chiller KIND=ADDRESS``
+``lab.ini`` (see :mod:`lab5015utils.locations`); ``--chiller KIND=ADDRESS``
 (repeatable) overrides it, e.g. ``--chiller smc=tcp://127.0.0.1:5050``.
 """
 import argparse
@@ -126,7 +126,7 @@ def main(argv=None):
     p = _cli.parser("Telegram bot for the chillers (SMC and/or LAUDA)")
     p.add_argument("--chiller", type=chiller_spec, action="append", metavar="KIND=ADDRESS",
                    help="chiller and its server, e.g. smc=tcp://127.0.0.1:5050 (can be repeated; "
-                        "default: the enabled chillers in chillers.ini)")
+                        "default: the enabled chillers in lab.ini)")
     p.add_argument("--timeout", type=float, default=3.0, help="per-chiller answer timeout [s] (default %(default)s)")
     args = p.parse_args(argv)
     _cli.setup_logging(max(args.verbose, 1))

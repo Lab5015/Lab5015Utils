@@ -1,4 +1,4 @@
-"""Chiller locations (chillers.ini) and the deploy plan."""
+"""Lab setup (lab.ini) and the deploy plan."""
 import pytest
 
 from lab5015utils import deploy, locations
@@ -26,7 +26,7 @@ clients = pc-mtd-mib01, pc-mtd-qaqc
 
 @pytest.fixture
 def ini(tmp_path):
-    path = tmp_path / "chillers.ini"
+    path = tmp_path / "lab.ini"
     path.write_text(INI)
     return path
 
@@ -42,11 +42,11 @@ def test_addresses_depend_on_the_machine(ini):
 
 
 def test_file_lookup(ini, tmp_path, monkeypatch):
-    monkeypatch.setenv("LAB5015_CHILLERS", str(ini))
+    monkeypatch.setenv("LAB5015_SETUP", str(ini))
     assert locations.locations_file() == ini
-    monkeypatch.delenv("LAB5015_CHILLERS")
+    monkeypatch.delenv("LAB5015_SETUP")
     assert locations.locations_file() == locations.REPO_FILE  # no local copy in the test config dir
-    local = tmp_path / "config" / "chillers.ini"
+    local = tmp_path / "config" / "lab.ini"
     local.parent.mkdir(parents=True, exist_ok=True)
     local.write_text(INI)
     assert locations.locations_file() == local
@@ -79,4 +79,37 @@ def test_disabled_chiller_and_conflicts(tmp_path):
 def test_repo_file_is_valid():
     loc = locations.Locations(locations.REPO_FILE, here="pc-mtd-mib01")
     loc.check()
+    assert loc.box()["sensor"] == "sht"
+    assert locations.Locations(locations.REPO_FILE, here="pc-mtd-qaqc").box()["sensor"] == "dht22x5"
     assert {c["kind"] for c in loc.chillers(enabled_only=False)} == {"smc", "lauda"}
+
+
+BOX = """
+[box pc-mtd-qaqc]
+device = /dev/ttyACM0
+sensor = dht22x5
+db_sensors = A, B
+chiller = lauda
+
+[network]
+clients = pc-mtd-mib01
+lab_networks = 193.206.156.0/23
+monitor_port = 8050
+"""
+
+
+def test_box_section_and_plan(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy.socket, "gethostbyname", lambda h: "5.6.7.8")
+    path = tmp_path / "lab.ini"
+    path.write_text(INI.replace("[network]\nclients = pc-mtd-mib01, pc-mtd-qaqc\n", "") + BOX)
+    qaqc = locations.Locations(path, here="pc-mtd-qaqc")
+    assert qaqc.box() == {"host": "pc-mtd-qaqc", "device": "/dev/ttyACM0", "sensor": "dht22x5",
+                          "db_sensors": ["A", "B"], "chiller": "lauda"}
+    assert locations.Locations(path, here="pc-mtd-mib01").box() is None
+    wanted, served = deploy.plan(qaqc)
+    assert "lab5015-box-logger.service" in wanted and "lab5015-box-monitor.service" in wanted
+    cmds = deploy.firewall_commands(qaqc, served)
+    assert any("source address=193.206.156.0/23 port port=8050" in c for c in cmds)
+    path.write_text(BOX.replace("sensor = dht22x5", "sensor = dht11"))
+    with pytest.raises(ValueError, match="sensor"):
+        locations.Locations(path, here="pc-mtd-qaqc").box()

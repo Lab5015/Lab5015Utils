@@ -1,8 +1,11 @@
 """Keep the climatic box at a target temperature by steering the chiller
 water temperature with a PD loop.
 
-Command line: ``lab5015-box-temp-pid --target 24``. Stop with Ctrl-C: the
-chiller is then switched off.
+Command line: ``lab5015-box-temp-pid --target 24``. The box is the one of
+this machine and the chiller the one cooling it (``lab.ini``). While running
+it holds the chiller lock (:mod:`lab5015utils.control.chiller_lock`), so the
+box monitor page does not send commands. Stop with Ctrl-C: the chiller is
+then switched off.
 """
 import sys
 import time
@@ -10,9 +13,10 @@ from datetime import datetime
 
 from simple_pid import PID
 
-from .. import _cli, config
+from .. import _cli, config, locations
 from ..errors import Lab5015Error
-from ..sensors.box_temp import BOXES, read_box_temp
+from ..sensors.box_temp import read_box_temp
+from .chiller_lock import ChillerLock
 
 MIN_TEMP_SAFE = 10.0
 MAX_TEMP_SAFE = 40.0
@@ -28,21 +32,22 @@ def make_chiller(model, address):
     return LAUDAChiller(address or config.LAUDA_SERVER)
 
 
-def read_box_temp_retry(box, retry_delay=5.0):
+def read_box_temp_retry(retry_delay=5.0):
     while True:
         try:
-            return float(read_box_temp(box))
+            return float(read_box_temp())
         except Lab5015Error as e:
             print(e)
             time.sleep(retry_delay)
 
 
 def main(argv=None):
+    box = locations.load().box() or {}
     p = _cli.parser("Box temperature PD loop acting on the chiller")
     p.add_argument("--target", type=float, default=24.0, help="box temperature [C] (default %(default)s)")
-    p.add_argument("--box", choices=BOXES, default="tofhir", help="box (default %(default)s)")
-    p.add_argument("--chiller", choices=("smc", "lauda"), default="smc", help="chiller model (default %(default)s)")
-    p.add_argument("--address", help="chiller server address")
+    p.add_argument("--chiller", choices=("smc", "lauda"), default=box.get("chiller") or "smc",
+                   help="chiller (default: the one cooling this box in lab.ini, %(default)s)")
+    p.add_argument("--address", help="chiller server address (default: from lab.ini)")
     p.add_argument("--initialDelay", type=float, default=30.0, help="wait after the first setting [s] (default %(default)s)")
     p.add_argument("--initialTemp", type=float, default=24.0, help="first water temperature [C] (default %(default)s)")
     p.add_argument("--period", type=float, default=30.0, help="loop period [s] (default %(default)s)")
@@ -62,6 +67,19 @@ def main(argv=None):
     min_temp = args.target - args.max_delta
     max_temp = args.target + args.max_delta
 
+    lock = ChillerLock(f"lab5015-box-temp-pid (target {args.target} C)")
+    try:
+        lock.acquire()
+    except Lab5015Error as e:
+        print(f"### ERROR: {e}")
+        return 2
+    try:
+        return _run(args, min_temp, max_temp)
+    finally:
+        lock.release()
+
+
+def _run(args, min_temp, max_temp):
     try:
         chiller = make_chiller(args.chiller, args.address)
         state = chiller.check_state()
@@ -81,7 +99,7 @@ def main(argv=None):
             return 2
 
     try:
-        box_temp = read_box_temp_retry(args.box)
+        box_temp = read_box_temp_retry()
         new_temp = args.initialTemp
         water_temp = chiller.read_meas_temp()
         print(f"--- setting chiller water temperature at {new_temp} C   "
@@ -96,7 +114,7 @@ def main(argv=None):
 
         while True:
             print(datetime.now())
-            box_temp = read_box_temp_retry(args.box)
+            box_temp = read_box_temp_retry()
             new_temp += pid(box_temp)
             new_temp = min(max(new_temp, min_temp), max_temp)  # safety
             if not args.quiet:

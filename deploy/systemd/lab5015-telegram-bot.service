@@ -1,10 +1,10 @@
 [Unit]
-# installed and enabled by lab5015-deploy on the [telegram_bot] host of deploy/chillers.ini
+# installed and enabled by lab5015-deploy on the [telegram_bot] host of deploy/lab.ini
 Description=Lab5015 chillers Telegram bot
 After=network-online.target
 
 [Service]
-# answers for the enabled chillers in chillers.ini
+# answers for the enabled chillers in lab.ini
 ExecStart=%h/.local/bin/lab5015-telegram-bot
 Restart=on-failure
 RestartSec=10

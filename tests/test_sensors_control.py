@@ -1,6 +1,4 @@
-import subprocess
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
@@ -19,48 +17,41 @@ def logger_line(age_s):
     return f"{t} 21.0 40 22.0 41 23.0 42 24.0 43 25.0 44\n"
 
 
-def fake_run(stdout, returncode=0):
-    return lambda *a, **k: SimpleNamespace(stdout=stdout, stderr="boom", returncode=returncode)
-
-
-def test_box_temp_average(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", fake_run(logger_line(5)))
-    assert box_temp.read_box_temp("big") == pytest.approx(23.0)
-
-
-def test_box_temp_stale_is_detected(monkeypatch):
-    # the old code compared (file_time - now), so stale data was never detected
-    monkeypatch.setattr(subprocess, "run", fake_run(logger_line(600)))
-    with pytest.raises(SensorError, match="old"):
-        box_temp.read_box_temp("big")
-
-
-def test_box_temp_errors(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", fake_run("", returncode=255))
-    with pytest.raises(ValueError, match="ssh"):
-        box_temp.read_box_temp("big")
-    monkeypatch.setattr(subprocess, "run", fake_run("garbage"))
-    with pytest.raises(SensorError):
-        box_temp.read_box_temp("big")
-    with pytest.raises(SensorError):
-        box_temp.read_box_temp("small")
-
-
-def test_box_temp_tofhir_local_log(tmp_path, monkeypatch):
-    log = tmp_path / "BoxTemperatureLoggerData.log"
+def test_box_temp_dht22_format_average(state_dir):
+    log = box_temp.box_log_path()
     old = (datetime.now() - timedelta(seconds=600)).strftime("%Y-%m-%d %H:%M:%S")
-    new = (datetime.now() - timedelta(seconds=5)).strftime("%Y-%m-%d %H:%M:%S")
-    log.write_text("".join(f"{old} 20.00 50.0\n" for _ in range(2000)) + f"{new} 22.16 61.54\n\n")
-    from lab5015utils import config
+    log.write_text("".join(f"{old} 20.00 50.0\n" for _ in range(2000)) + logger_line(5) + "\n")
+    assert box_temp.read_box_temp() == pytest.approx(23.0)
+    assert box_temp.read_box_values()[4] == (25.0, 44.0)
 
-    monkeypatch.setattr(config, "TOFHIR_BOX_LOG", str(log))
-    assert box_temp.read_box_temp() == pytest.approx(22.16)  # 'tofhir' is the default
-    log.write_text(f"{old} 20.00 50.0\n")
+
+def test_box_temp_single_sensor_and_stale(tmp_path):
+    log = tmp_path / "box.log"
+    new = (datetime.now() - timedelta(seconds=5)).strftime("%Y-%m-%d %H:%M:%S")
+    log.write_text(f"{new} 22.16 61.54\n")
+    assert box_temp.read_box_temp(path=log) == pytest.approx(22.16)
+    log.write_text(logger_line(600))
+    # the old code compared (file_time - now), so stale data was never detected
     with pytest.raises(SensorError, match="old"):
-        box_temp.read_box_temp("tofhir")
-    monkeypatch.setattr(config, "TOFHIR_BOX_LOG", str(tmp_path / "missing.log"))
+        box_temp.read_box_temp(path=log)
+
+
+def test_box_temp_errors(tmp_path):
     with pytest.raises(SensorError):
-        box_temp.read_box_temp("tofhir")
+        box_temp.read_box_temp(path=tmp_path / "missing.log")
+    bad = tmp_path / "bad.log"
+    bad.write_text("garbage\n")
+    with pytest.raises(SensorError):
+        box_temp.read_box_temp(path=bad)
+    odd = tmp_path / "odd.log"
+    odd.write_text(logger_line(1).strip() + " 26.0\n")  # T without RH
+    with pytest.raises(SensorError):
+        box_temp.read_box_temp(path=odd)
+
+
+def test_dew_point():
+    assert box_temp.dew_point(25.0, 50.0) == pytest.approx(13.85, abs=0.05)
+    assert box_temp.dew_point(25.0, 0.0) != box_temp.dew_point(25.0, 0.0)  # nan
 
 
 def test_arduino_temp():

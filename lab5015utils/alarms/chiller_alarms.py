@@ -217,7 +217,7 @@ def main(argv=None):
     p = _cli.parser("Chiller alarms on Telegram: communication, pressure (SMC), water temperature")
     p.add_argument("--chiller", choices=CHILLERS, default="smc", help="chiller type (default %(default)s)")
     p.add_argument("--address", help="chiller server address (default: the one in config.py)")
-    p.add_argument("--log", default="", help="data log file name (in <state dir>/alarms unless absolute)")
+    p.add_argument("--log", default="", help="data log file name (in Lab5015Utils/var/chillers unless absolute)")
     p.add_argument("--period", type=float, default=5.0, help="check period [s] (default %(default)s)")
     p.add_argument("--press-low", type=float, default=0.10, help="SMC low pressure alarm [MPa] (default %(default)s)")
     p.add_argument("--press-high", type=float, default=0.35,
@@ -243,7 +243,7 @@ def main(argv=None):
     if args.log:
         log_path = Path(args.log)
         if not log_path.is_absolute():
-            log_path = config.state_dir() / "alarms" / log_path
+            log_path = config.var_dir("chillers") / log_path
         data_logger = make_data_logger(log_path)
 
     monitor = ChillerAlarmMonitor(

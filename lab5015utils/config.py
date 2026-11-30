@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 # ------------------------------------------------------------------ chillers
-# where they are connected: deploy/chillers.ini (see lab5015utils.locations)
+# where they are connected: deploy/lab.ini (see lab5015utils.locations)
 def _chiller_defaults():
     from . import locations
 
@@ -45,25 +45,36 @@ THORLABS_HDR50 = "/dev/serial/by-id/usb-Thorlabs_Universal_Motor_Controller_1210
 # pyvisa backend: '@py' = pyvisa-py (pure Python, no NI-VISA needed)
 VISA_BACKEND = "@py"
 
-# ------------------------------------------------------------- box sensors
-BIG_BOX_HOST = "cern_user@10.0.0.1"
-BIG_BOX_LOG = "/home/cern_user/DHT22Logger/DHTLoggerData.log"
-# local log written by ~/BoxTemperatureLogger/read_arduinoTemp.py: "date time T RH"
-TOFHIR_BOX_LOG = os.path.expanduser("~/BoxTemperatureLogger/BoxTemperatureLoggerData.log")
 
 # ---------------------------------------------------------------- telegram
 TELEGRAM_CHAT_IDS = ["-569856912"]  # lab5015 alarm group
 
 
 # ------------------------------------------------------------------- paths
-def state_dir():
-    """Directory for runtime state (chiller state, stage offsets, alarm logs).
+REPO_DIR = Path(__file__).resolve().parent.parent
 
-    Default ``~/.local/state/lab5015utils``, override with $LAB5015_STATE_DIR.
+
+def var_dir(sub=None):
+    """Directory for the data written at run time (logs and state), the same on
+    every machine: ``var/`` in the Lab5015Utils repository (not in git),
+    override with $LAB5015_VAR_DIR. ``sub``: a subdirectory, created if needed.
     """
-    d = Path(os.environ.get("LAB5015_STATE_DIR", Path.home() / ".local" / "state" / "lab5015utils"))
+    d = Path(os.environ.get("LAB5015_VAR_DIR", REPO_DIR / "var"))
+    if sub:
+        d = d / sub
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def state_dir():
+    """Directory for runtime state (chiller state, stage offsets, chiller lock):
+    ``var/state``, override with $LAB5015_STATE_DIR."""
+    env = os.environ.get("LAB5015_STATE_DIR")
+    if env:
+        d = Path(env)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+    return var_dir("state")
 
 
 def state_file(name):
@@ -71,7 +82,9 @@ def state_file(name):
 
 
 def config_dir():
-    """Directory for user configuration (e.g. the ``.env`` with TELEGRAM_TOKEN).
+    """Directory for user configuration and secrets (the ``.env`` with
+    TELEGRAM_TOKEN, ``db.ini`` with the database password): kept out of the
+    repository on purpose.
 
     Default ``~/.config/lab5015utils``, override with $LAB5015_CONFIG_DIR.
     """

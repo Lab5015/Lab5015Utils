@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Box Monitor</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.min.css">
+<script src="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.iife.min.js"></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2430; --muted: #667085; --line: #e3e6eb;
+    --temp: #d9480f; --hum: #1971c2; --dew: #0c8599; --water: #7048e8; --setp: #ae3ec9;
+    --ok: #2b8a3e; --off: #868e96; --warn: #e67700; --err: #c92a2a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2c3340;
+      --temp: #ff8a4c; --hum: #74c0fc; --dew: #66d9e8; --water: #b197fc; --setp: #e599f7;
+      --ok: #69db7c; --off: #adb5bd; --warn: #ffc078; --err: #ff8787;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 14px 16px 6px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
+  header h1 { font-size: 20px; margin: 0; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  main { padding: 8px 16px 24px; display: grid; gap: 14px; max-width: 1400px; margin: 0 auto; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .card .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .card .v { font-size: 26px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .card .v small { font-size: 14px; color: var(--muted); }
+  .card .s { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .panel h2 { font-size: 15px; margin: 0 0 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; }
+  .on { color: var(--ok); } .off { color: var(--off); } .warn { color: var(--warn); } .err { color: var(--err); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--text); cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { border-color: var(--ok); color: var(--ok); }
+  button.danger { border-color: var(--err); color: var(--err); }
+  input[type=number] { font: inherit; width: 7em; padding: 5px 8px; border-radius: 8px;
+                       border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .note { color: var(--muted); font-size: 13px; }
+  .msg { font-size: 13px; min-height: 1.4em; }
+  .ranges { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ranges button.sel { border-color: var(--text); font-weight: 600; }
+  .chart { width: 100%; overflow: hidden; }
+  ul.cmds { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted);
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .uplot { font-family: inherit; color: var(--text); }
+  .u-legend { font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Box monitor</h1>
+  <span class="sub" id="updated"></span>
+</header>
+<main>
+  <section class="cards" id="cards"></section>
+
+  <section class="panel" id="chiller" hidden>
+    <h2><span id="ch-name">Chiller</span> <span class="badge" id="ch-state">?</span></h2>
+    <div class="cards" id="ch-cards"></div>
+    <div class="controls">
+      <button class="primary" id="b-start">Start</button>
+      <button class="danger" id="b-stop">Stop</button>
+      <label>Set point <input type="number" id="setp" step="0.1"> °C</label>
+      <button id="b-set">Set</button>
+    </div>
+    <div class="msg" id="ch-msg"></div>
+    <div class="note" id="ch-note"></div>
+    <ul class="cmds" id="ch-cmds"></ul>
+  </section>
+
+  <section class="panel">
+    <div class="ranges" id="ranges"></div>
+  </section>
+  <section class="panel"><h2>Temperature [°C]</h2><div class="chart" id="c-temp"></div></section>
+  <section class="panel"><h2>Relative humidity [%]</h2><div class="chart" id="c-hum"></div></section>
+</main>
+
+<script>
+const RANGES = [["1 h", 1], ["6 h", 6], ["24 h", 24], ["3 d", 72], ["7 d", 168], ["30 d", 720], ["90 d", 2160]];
+let hours = 24, charts = {}, last = null;
+try { hours = Number(localStorage.getItem("boxmon-hours")) || 24; } catch (e) {}
+
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? "–" : Number(v).toFixed(d);
+const ago = t => { const s = Math.round(Date.now() / 1000 - t); return s < 90 ? s + " s ago" : Math.round(s / 60) + " min ago"; };
+
+function rangeButtons() {
+  const box = document.getElementById("ranges");
+  box.innerHTML = "";
+  for (const [label, h] of RANGES) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (h === hours) b.className = "sel";
+    b.onclick = () => { hours = h; try { localStorage.setItem("boxmon-hours", h); } catch (e) {} rangeButtons(); load(); };
+    box.appendChild(b);
+  }
+}
+
+function card(k, v, unit, s) {
+  return `<div class="card"><div class="k">${k}</div><div class="v">${v}<small> ${unit}</small></div>` +
+         (s ? `<div class="s">${s}</div>` : "") + `</div>`;
+}
+
+function plot(id, series, data) {
+  const el = document.getElementById(id);
+  const width = el.clientWidth || 800;
+  const opts = {
+    width, height: Math.max(220, Math.min(380, width * 0.4)),
+    series: [{}].concat(series),
+    axes: [{ stroke: css("--muted"), grid: { stroke: css("--line") } },
+           { stroke: css("--muted"), grid: { stroke: css("--line") } }],
+    scales: { x: { time: true } },
+    cursor: { drag: { x: true, y: false } },
+  };
+  if (charts[id]) charts[id].destroy();
+  el.innerHTML = "";
+  charts[id] = new uPlot(opts, data, el);
+}
+
+function merge(t1, cols1, t2, cols2) {
+  // align two series on a common time axis (null where missing)
+  const times = Array.from(new Set(t1.concat(t2))).sort((a, b) => a - b);
+  const idx1 = new Map(t1.map((t, i) => [t, i])), idx2 = new Map(t2.map((t, i) => [t, i]));
+  return [times].concat(cols1.map(c => times.map(t => idx1.has(t) ? c[idx1.get(t)] : null)))
+                .concat(cols2.map(c => times.map(t => idx2.has(t) ? c[idx2.get(t)] : null)));
+}
+
+function render(d) {
+  last = d;
+  document.getElementById("title").textContent = "Box monitor – " + d.here;
+  document.title = "Box Monitor " + d.here;
+  const b = d.box, L = b.last;
+  document.getElementById("updated").textContent = L ? "last box reading " + ago(L.time) : "no box readings";
+
+  let cards = "";
+  if (L) {
+    cards += card("Box temperature", fmt(L.Tmean), "°C", L.T.length > 1 ? "sensors: " + L.T.map(x => fmt(x, 1)).join(" · ") : "");
+    const rh = L.RH.filter(x => x !== null);
+    cards += card("Humidity", fmt(rh.reduce((a, x) => a + x, 0) / (rh.length || 1), 1), "%",
+                  L.RH.length > 1 ? "sensors: " + L.RH.map(x => fmt(x, 0)).join(" · ") : "");
+    cards += card("Dew point (max)", fmt(L.DP, 1), "°C", "");
+  }
+  document.getElementById("cards").innerHTML = cards;
+
+  const c = d.chiller;
+  const temp = [{ label: "box (mean)", stroke: css("--temp"), width: 2, spanGaps: true }];
+  b.T.forEach((_, i) => { if (b.T.length > 1) temp.push({ label: "sensor " + i, stroke: css("--temp"), width: 1, alpha: 0.35, spanGaps: true }); });
+  temp.push({ label: "dew point", stroke: css("--dew"), width: 1.5, dash: [6, 4], spanGaps: true });
+  let boxCols = [b.Tmean].concat(b.T.length > 1 ? b.T : []).concat([b.DP]);
+  let tdata;
+  if (c) {
+    temp.push({ label: "water", stroke: css("--water"), width: 1.5, spanGaps: true });
+    temp.push({ label: "set point", stroke: css("--setp"), width: 1.5, dash: [3, 3], spanGaps: true });
+    tdata = merge(b.t, boxCols, c.t, [c.W, c.S]);
+  } else {
+    tdata = [b.t].concat(boxCols);
+  }
+  plot("c-temp", temp, tdata);
+  const hum = b.RH.map((_, i) => ({ label: b.RH.length > 1 ? "sensor " + i : "box", stroke: css("--hum"),
+                                    width: b.RH.length > 1 ? 1 : 2, spanGaps: true }));
+  plot("c-hum", hum, [b.t].concat(b.RH));
+
+  renderChiller(d);
+}
+
+function renderChiller(d) {
+  const c = d.chiller, panel = document.getElementById("chiller");
+  if (!c) { panel.hidden = true; return; }
+  panel.hidden = false;
+  const r = c.last || {};
+  document.getElementById("ch-name").textContent = `Chiller ${c.kind} (${c.machine})`;
+  const st = document.getElementById("ch-state");
+  if (!r.time) { st.textContent = "reading…"; st.className = "badge off"; }
+  else if (!r.ok) { st.textContent = "not answering"; st.className = "badge err"; }
+  else if (r.state) { st.textContent = "ON"; st.className = "badge on"; }
+  else { st.textContent = "OFF"; st.className = "badge off"; }
+
+  let cards = card("Water", fmt(r.water), "°C", r.time ? ago(r.time) : "") + card("Set point", fmt(r.set, 1), "°C", "");
+  if (c.has_press) cards += card("Pressure", fmt(r.press, 3), "MPa", "");
+  cards += card("Min set point", fmt(c.min_set, 1), "°C", `dew point + ${c.margin} °C, limits ${c.limits[0]}–${c.limits[1]}`);
+  document.getElementById("ch-cards").innerHTML = cards;
+
+  const setp = document.getElementById("setp");
+  setp.min = c.min_set ?? c.limits[0]; setp.max = c.limits[1];
+  if (document.activeElement !== setp && r.set !== null && r.set !== undefined) setp.value = r.set.toFixed(1);
+
+  let note = "", enabled = true;
+  if (!d.local) { enabled = false; note = "Read-only: the chiller can be controlled only from this machine (http://localhost:" + location.port + ")."; }
+  else if (c.owner) { enabled = false; note = `The chiller is driven by ${c.owner.owner} (pid ${c.owner.pid}): commands disabled.`; }
+  for (const id of ["b-start", "b-stop", "b-set"]) document.getElementById(id).disabled = !enabled;
+  setp.disabled = !enabled;
+  document.getElementById("ch-note").textContent = note;
+  document.getElementById("ch-cmds").innerHTML = (c.commands || []).map(x => `<li>${x.replace(/</g, "&lt;")}</li>`).join("");
+}
+
+async function load() {
+  try {
+    const r = await fetch("data?hours=" + hours, { cache: "no-store" });
+    if (!r.ok) throw new Error(await r.text());
+    render(await r.json());
+  } catch (e) {
+    document.getElementById("updated").textContent = "error: " + e.message;
+  }
+}
+
+async function command(action, extra = {}) {
+  const msg = document.getElementById("ch-msg");
+  if (action === "stop" && !confirm("Stop the chiller?")) return;
+  msg.textContent = "sending…"; msg.className = "msg";
+  try {
+    const r = await fetch("chiller", { method: "POST", headers: { "Content-Type": "application/json", "X-Monitor": "1" },
+                                      body: JSON.stringify(Object.assign({ action }, extra)) });
+    const j = await r.json();
+    msg.textContent = j.msg; msg.className = "msg " + (j.ok ? "on" : "err");
+  } catch (e) { msg.textContent = e.message; msg.className = "msg err"; }
+  load();
+}
+
+document.getElementById("b-start").onclick = () => command("start");
+document.getElementById("b-stop").onclick = () => command("stop");
+document.getElementById("b-set").onclick = () => command("set", { value: Number(document.getElementById("setp").value) });
+window.addEventListener("resize", () => { if (last) render(last); });
+rangeButtons();
+load();
+setInterval(load, 30000);
+</script>
+</body>
+</html>

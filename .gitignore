@@ -48,3 +48,6 @@ dist/
 
 # local secrets
 .env
+
+# run-time data (logs, state): see lab5015utils.config.var_dir
+var/

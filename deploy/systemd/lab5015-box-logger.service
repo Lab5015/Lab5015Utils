@@ -1,0 +1,13 @@
+[Unit]
+# installed and enabled by lab5015-deploy on the machines with a [box <machine>] section in deploy/lab.ini
+Description=Lab5015 box temperature logger
+After=network-online.target
+
+[Service]
+# device and sensor type from lab.ini; log in Lab5015Utils/var/box.log
+ExecStart=%h/.local/bin/lab5015-box-logger
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,11 +1,12 @@
-"""Install and (re)start the chiller services of this machine from ``chillers.ini``.
+"""Install and (re)start the lab services of this machine from ``lab.ini``.
 
-Run ``lab5015-deploy`` on every lab machine after changing ``deploy/chillers.ini``
+Run ``lab5015-deploy`` on every lab machine after changing ``deploy/lab.ini``
 (and pulling it). On each machine it:
 
 * copies the systemd user units of ``deploy/systemd`` to ``~/.config/systemd/user``;
 * enables and restarts the chiller servers and alarms of the chillers connected
-  to this machine, and the Telegram bot if it runs here;
+  to this machine, the box logger and monitor page if this machine has a box,
+  and the Telegram bot if it runs here;
 * stops and disables those that now belong to another machine;
 * prints what must be done with sudo (linger, firewall), if anything.
 
@@ -21,8 +22,10 @@ from . import _cli, locations
 
 UNITS_SOURCE = Path(__file__).resolve().parent.parent / "deploy" / "systemd"
 UNITS_DIR = Path("~/.config/systemd/user").expanduser()
-TEMPLATES = ("lab5015-chiller-server@.service", "lab5015-chiller-alarms@.service", "lab5015-telegram-bot.service")
 BOT = "lab5015-telegram-bot.service"
+BOX_LOGGER = "lab5015-box-logger.service"
+BOX_MONITOR = "lab5015-box-monitor.service"
+TEMPLATES = ("lab5015-chiller-server@.service", "lab5015-chiller-alarms@.service", BOT, BOX_LOGGER, BOX_MONITOR)
 
 
 def server_unit(kind):
@@ -33,7 +36,8 @@ def alarms_unit(kind):
     return f"lab5015-chiller-alarms@{kind}.service"
 
 
-MANAGED = [u(kind) for kind in locations.CHILLER_KINDS for u in (server_unit, alarms_unit)] + [BOT]
+MANAGED = [u(kind) for kind in locations.CHILLER_KINDS for u in (server_unit, alarms_unit)] + \
+    [BOX_LOGGER, BOX_MONITOR, BOT]
 
 
 def plan(loc):
@@ -46,6 +50,8 @@ def plan(loc):
             wanted.append(server_unit(c["kind"]))
             if c["alarms"]:
                 wanted.append(alarms_unit(c["kind"]))
+    if loc.box() is not None:
+        wanted += [BOX_LOGGER, BOX_MONITOR]
     if locations.is_here(loc.bot_host(), loc.here):
         wanted.append(BOT)
     return wanted, served
@@ -64,6 +70,11 @@ def firewall_commands(loc, served):
                 ip = f"<IP of {client}>"
             cmds.append(f"sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address={ip} "
                         f"port port={c['port']} protocol=tcp accept'   # {c['kind']} <- {client}")
+    if loc.box() is not None:
+        for net in loc.lab_networks():
+            cmds.append(f"sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv{net.version} "
+                        f"source address={net} port port={loc.monitor_port()} protocol=tcp accept'"
+                        f"   # box monitor page <- lab network")
     if cmds:
         cmds.append("sudo firewall-cmd --reload")
     return cmds
@@ -117,7 +128,7 @@ def linger_enabled():
 
 
 def main(argv=None):
-    p = _cli.parser("Install, (re)start and stop the chiller services of this machine according to chillers.ini")
+    p = _cli.parser("Install, (re)start and stop the chiller services of this machine according to lab.ini")
     p.add_argument("--file", help="chiller locations file (default: see lab5015utils.locations)")
     p.add_argument("-n", "--dry-run", action="store_true", help="only show what would be done")
     args = p.parse_args(argv)
@@ -136,6 +147,12 @@ def main(argv=None):
         print(f"   {c['kind'].upper():5s} on {where} ({c['device']}, port {c['port']}, "
               f"alarms {'yes' if c['alarms'] else 'no'}){state}")
     print(f"   Telegram bot on {'here' if locations.is_here(loc.bot_host(), loc.here) else loc.bot_host()}")
+    box = loc.box()
+    if box:
+        print(f"   box here: {box['sensor']} on {box['device']}, chiller {box['chiller'] or 'none'}, "
+              f"page on port {loc.monitor_port()}")
+    else:
+        print("   no box here")
 
     if not UNITS_SOURCE.is_dir():
         print(f"ERROR: unit files not found in {UNITS_SOURCE}")

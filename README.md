@@ -44,20 +44,22 @@ Every command prints its options with `--help`; `-v` shows the communication.
 | Thorlabs LTS300 | `instruments.thorlabs_lts300` | `LinearStage` | `lab5015-linear-stage` |
 | Thorlabs HDR50 + UMC1 | `instruments.thorlabs_hdr50` | `RotatingStage` | `lab5015-rotating-stage` |
 | Arduino rotating stage | `instruments.arduino_stage` | `ArduinoRotStage` | `lab5015-arduino-stage` |
-| Box temperature | `sensors.box_temp` | `read_box_temp()` | `lab5015-box-temp` |
+| Box temperature (log of this machine's box) | `sensors.box_temp` | `read_box_temp()`, `read_box_values()` | `lab5015-box-temp` |
+| Box logger (Arduino SHT or 5 x DHT22) | `sensors.box_logger` | `Arduino`, `PostgresWriter` | `lab5015-box-logger` |
 | Arduino temperatures | `sensors.arduino_temp` | `read_arduino_temp()` | `lab5015-arduino-temp` |
 
 Control loops and procedures:
 
 | What | Module | Command |
 |---|---|---|
-| Box temperature PD loop on the chiller | `control.box_temp_pid` | `lab5015-box-temp-pid --target 24 [--box big] [--chiller lauda]` |
+| Box temperature PD loop on the chiller | `control.box_temp_pid` | `lab5015-box-temp-pid --target 24` |
+| Box monitor web page (plots, chiller buttons) | `control.box_monitor` | `lab5015-box-monitor` (port 8050) |
 | SiPM power PD loop (Keithley 2231A) | `control.sipm_power_pid` | `lab5015-sipm-power-pid --target 0.435` |
 | SiPM temperature PD loop (TEC on Keithley 2450) | `control.sipm_temp_pid` | `lab5015-sipm-temp-pid --target 22` |
 | ALDO bias (Keithley 2450 or 2231A channel, then monitoring) | `control.bias` | `lab5015-aldo-bias --power 1 --target 46` |
 | FEB-D / LED bias (Keithley 2231A channel or 2450) | `control.bias` | `lab5015-febd-bias`, `lab5015-led-bias` |
 | Chiller alarms, SMC or LAUDA (Telegram) | `alarms.chiller_alarms` | `lab5015-chiller-alarms --chiller smc --log chiller_alarms.log` |
-| Chillers Telegram bot (answers for all the configured chillers) | `alarms.telegram_bot` | `lab5015-telegram-bot --chiller smc=tcp://127.0.0.1:5050 --chiller lauda=tcp://pc-mtd-qaqc:5050` |
+| Chillers Telegram bot (answers for all the configured chillers) | `alarms.telegram_bot` | `lab5015-telegram-bot` |
 
 Examples:
 
@@ -113,25 +115,33 @@ switched off) and when the water stays more than 3 C from the set temperature
 (warning after 10 minutes, chiller switched off after 15; the time restarts
 while the water keeps getting closer to the set value). See `--help`.
 
-### Chiller services and moving a chiller
+### Lab services, boxes and moving a chiller
 
-Where each chiller is connected is written in one file,
-[`deploy/chillers.ini`](deploy/chillers.ini): machine, serial device, TCP port,
-whether it is in use and whether its alarms run, plus the machine of the
-Telegram bot. All the chiller programs read it, so clients find the server by
-themselves (`tcp://127.0.0.1:<port>` on the machine with the chiller,
-`tcp://<host>:<port>` elsewhere) and the bot says where each chiller is.
+The lab setup is written in one file, [`deploy/lab.ini`](deploy/lab.ini):
 
-`lab5015-deploy` sets up the services of the machine it runs on: it installs
-the systemd user units, enables and restarts the server (and alarms) of the
-chillers connected there and the Telegram bot if it runs there, stops the ones
-that now belong to another machine, and prints the sudo commands still needed
-(linger, firewall).
+* for each chiller: machine, serial device, TCP port, whether it is in use and
+  whether its alarms run, set point limits for the box page;
+* for each machine with a climatic box (`[box <machine>]`): the Arduino device,
+  the sensor type (`sht` or `dht22x5`), the sensor names in the Grafana
+  database and the chiller cooling the box;
+* the machine of the Telegram bot and the lab network.
+
+All the programs read it: chiller clients find the server by themselves
+(`tcp://127.0.0.1:<port>` on the machine with the chiller, `tcp://<host>:<port>`
+elsewhere), the bot says where each chiller is, the box PID and page know
+which chiller cools the box.
+
+`lab5015-deploy` sets up the services of the machine it runs on (systemd user
+units): chiller server and alarms of the chillers connected there, box logger
+and box monitor page if the machine has a box, Telegram bot if it runs there.
+It stops the ones that now belong to another machine and prints the sudo
+commands still needed (linger, firewall).
 
 **Moving a chiller** (e.g. the LAUDA to pc-mtd-mib01, the SMC to pc-mtd-qaqc):
 
 1. move the cables (and check the device name, e.g. with udev rules);
-2. edit `deploy/chillers.ini` (`host`, `device`, `port`), commit and push;
+2. edit `deploy/lab.ini` (`host`, `device`, `port` of the chiller, `chiller`
+   of the boxes), commit and push;
 3. on **every** lab machine:
    ```bash
    cd ~/Programs/Lab5015Utils && git pull
@@ -142,14 +152,43 @@ that now belong to another machine, and prints the sudo commands still needed
 
 A chiller not in use: `enabled = no`. Two chillers on the same machine need
 different `device` and `port`. A machine-specific copy in
-`~/.config/lab5015utils/chillers.ini` (or `$LAB5015_CHILLERS`) takes
-precedence over the repository file.
+`~/.config/lab5015utils/lab.ini` (or `$LAB5015_SETUP`) takes precedence over
+the repository file.
+
+**Box logger** (`lab5015-box-logger`): reads the box Arduino every 5 s and
+appends to `var/box.log` one line per reading in the DHT22Logger format,
+`date time T1 RH1 [T2 RH2 ...]`. If `~/.config/lab5015utils/db.ini` exists
+(PostgreSQL connection, readable only by the user, see the
+`sensors.box_logger` docstring) it also writes the readings (T, RH, dew point)
+in the Grafana database; the database is reached through an ssh tunnel opened
+by hand (`ssh -L 12345:dbod-btlmilanomonitor.cern.ch:6610 mtd@lxplus.cern.ch`).
+If the database is not reachable the readings still go to the log.
+
+**Box monitor** (`lab5015-box-monitor`, http://<machine>:8050): temperature,
+humidity and dew point of the box sensors, water temperature and set point of
+the chiller, start / stop / set point buttons. Visible from the lab network
+(`lab_networks`); the buttons work only on the machine itself
+(http://localhost:8050), never below the box dew point + 2 C, and not while a
+program drives the chiller (`lab5015-box-temp-pid` holds the chiller lock,
+`control.chiller_lock`).
+
+**Data written at run time** are in `var/` inside the repository (not in git),
+the same on every machine:
+
+```
+var/box.log                      box readings
+var/chillers/chiller_alarms.log  chiller readings of the alarms
+var/chillers/<kind>_monitor.log  chiller readings of the box page
+var/chillers/commands.log        chiller commands sent from the box page
+var/state/                       last chiller state, chiller lock, stage offsets
+```
 
 Useful commands:
 
 ```bash
 systemctl --user status 'lab5015-*'
-tail -f ~/.local/state/lab5015utils/alarms/chiller_alarms.log
+tail -f ~/Programs/Lab5015Utils/var/box.log
+lab5015-box-temp -v
 ```
 
 ## Configuration
@@ -161,16 +200,15 @@ tail -f ~/.local/state/lab5015utils/alarms/chiller_alarms.log
   `("2231A", resource, channel)`, plus the `*_I_LIMIT` used on a 2450),
   `control/sipm_power_pid.py` (`SIPM_PS`, `SIPM_CH`) and
   `control/sipm_temp_pid.py` (`TEC_PS`); `--port` / `--ch` override them.
-* Runtime state (last chiller state, HDR50 zero offset, Arduino stage angle,
-  alarm logs): `~/.local/state/lab5015utils/` (`$LAB5015_STATE_DIR`).
+* Run-time data (logs, last chiller state, chiller lock, HDR50 zero offset,
+  Arduino stage angle): `var/` in the repository (`$LAB5015_VAR_DIR`).
+  Secrets (Telegram token, database password) stay in `~/.config/lab5015utils/`.
 * Telegram: token in `$TELEGRAM_TOKEN` or in `~/.config/lab5015utils/.env`
   (`TELEGRAM_TOKEN=...`); chats in `$TELEGRAM_CHAT_IDS` (comma separated),
   default the lab5015 alarm group. The bot answers only these chats.
-* Box temperature: the `tofhir` box (default) is read from the local log of
-  the BoxTemperatureLogger (`~/BoxTemperatureLogger/BoxTemperatureLoggerData.log`,
-  a separate program that must be running); the `big` box is read with `ssh`
-  from the DHT22 logger and needs key-based (password-less) access to
-  `cern_user@10.0.0.1`.
+* Box temperature: always the box of the machine, read from `var/box.log`
+  (written by `lab5015-box-logger`); the temperature is the average of the
+  sensors.
 * The Arduino rotating stage has no encoder: before the first use declare the
   current angle with `lab5015-arduino-stage --set-angle <deg>`.
 
@@ -194,7 +232,8 @@ tail -f ~/.local/state/lab5015utils/alarms/chiller_alarms.log
 | `setFEBDBias.py`, `setLEDBias.py` | `lab5015-febd-bias`, `lab5015-led-bias` |
 | `SMCServer.py`, `LAUDAServer.py`, `tableServer.py` | `lab5015-smc-server`, `lab5015-lauda-server`, `lab5015-table-server` |
 | `SMCAlarms.py`, `SMCRunCommand.py` | `lab5015-chiller-alarms`, `lab5015-telegram-bot` |
-| `read_arduinoTemp.py`, `testReadBoxTemp.py` | `lab5015-arduino-temp`, `lab5015-box-temp [--box tofhir]` |
+| `read_arduinoTemp.py`, `testReadBoxTemp.py` | `lab5015-arduino-temp`, `lab5015-box-temp` |
+| BoxTemperatureLogger / DHT22Logger `read_arduinoTemp.py` | `lab5015-box-logger` (service installed by `lab5015-deploy`) |
 | `movableStage/moveToAngleArdino.py --angle 30` | `lab5015-arduino-stage --angle 30` |
 | `ThorlabLinearStage/thorlab_translating.py` | `lab5015-linear-stage` |
 | `ThorlabRotatingStage/thorlab_rotating.py` | `lab5015-rotating-stage` |
