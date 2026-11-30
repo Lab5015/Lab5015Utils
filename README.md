@@ -54,7 +54,7 @@ Control loops and procedures:
 | Box temperature PD loop on the chiller | `control.box_temp_pid` | `lab5015-box-temp-pid --target 24 [--box big] [--chiller lauda]` |
 | SiPM power PD loop (Keithley 2231A) | `control.sipm_power_pid` | `lab5015-sipm-power-pid --target 0.435` |
 | SiPM temperature PD loop (TEC on Keithley 2450) | `control.sipm_temp_pid` | `lab5015-sipm-temp-pid --target 22` |
-| ALDO bias (Keithley 2450, then monitoring) | `control.bias` | `lab5015-aldo-bias --power 1 --target 46` |
+| ALDO bias (Keithley 2450 or 2231A channel, then monitoring) | `control.bias` | `lab5015-aldo-bias --power 1 --target 46` |
 | FEB-D / LED bias (Keithley 2231A) | `control.bias` | `lab5015-febd-bias`, `lab5015-led-bias` |
 | SMC pressure alarms (Telegram) | `alarms.smc_alarms` | `lab5015-smc-alarms --log smc_alarms.log` |
 | SMC Telegram bot | `alarms.telegram_bot` | `lab5015-telegram-bot` |
@@ -85,7 +85,8 @@ with Keithley2450() as k:
 state (e.g. `--power 1` with the output already on): it can be re-run safely,
 e.g. just to monitor the current. Powering on always starts from 0 V. Ctrl-C
 stops the monitoring and leaves the output as it is. Connecting to the
-Keithley 2450 never switches its output on.
+Keithley 2450 never switches its output on. The old option to split the
+voltage on two 2231A supplies (`--combine-ps`) has been removed.
 
 The old `Lab5015_utils.py` still exists as a compatibility module re-exporting
 the classes with their old names (`from Lab5015_utils import SMChiller`).
@@ -119,7 +120,8 @@ sudo loginctl enable-linger $USER    # keep them running without a login
 * Default addresses and device names: `lab5015utils/config.py` (every class and
   command also accepts the address as argument).
 * Which supply/channel powers what: the `*_PS` / `*_CH` constants at the top of
-  `control/bias.py` (`ALDO_PS`, `ALDO_2231A_*`, `FEBD_*`, `LED_*`),
+  `control/bias.py` (`ALDO_PS` = `("2450", resource)` or `("2231A", resource, channel)`,
+  `FEBD_PS`/`FEBD_CH`, `LED_PS`/`LED_CH`),
   `control/sipm_power_pid.py` (`SIPM_PS`, `SIPM_CH`) and
   `control/sipm_temp_pid.py` (`TEC_PS`); `--port` / `--ch` override them.
 * Runtime state (last chiller state, HDR50 zero offset, Arduino stage angle,
@@ -151,7 +153,7 @@ sudo loginctl enable-linger $USER    # keep them running without a login
 | `driveTable.py -x 10 -y 20` | `lab5015-table --go 10 20` |
 | `setBoxTemp_PID.py --target 24` | `lab5015-box-temp-pid --target 24` |
 | `setSipmPower_PID.py`, `setSipmTemp_PID.py` | `lab5015-sipm-power-pid`, `lab5015-sipm-temp-pid` |
-| `setALDOBias.py` (Keithley 2450 version) | `lab5015-aldo-bias` (`--ps 2231a` for the old 2231A version) |
+| `setALDOBias.py` (both versions) | `lab5015-aldo-bias` (supply chosen by `ALDO_PS`) |
 | `setFEBDBias.py`, `setLEDBias.py` | `lab5015-febd-bias`, `lab5015-led-bias` |
 | `SMCServer.py`, `LAUDAServer.py`, `tableServer.py` | `lab5015-smc-server`, `lab5015-lauda-server`, `lab5015-table-server` |
 | `SMCAlarms.py`, `SMCRunCommand.py` | `lab5015-smc-alarms`, `lab5015-telegram-bot` |

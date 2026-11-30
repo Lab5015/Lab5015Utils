@@ -127,26 +127,46 @@ def test_sipm_temp_controller():
         SipmTempController(60.0, tec=FakePS())
 
 
-def test_aldo_ramp_up_combined(monkeypatch):
-    supplies = {}
-
-    def fake_open(port, channel):
-        supplies[port] = FakePS()
-        return supplies[port]
-
-    monkeypatch.setattr(bias, "_open", fake_open)
-    bias.aldo_bias_2231a(power=1, target=45, combine_ps=True)
-    first, second = supplies[bias.ALDO_2231A_PS], supplies[bias.ALDO_2231A_COMBINE_PS]
-    assert [v for k, v in first.log if k == "V"][-1] == 22
-    assert [v for k, v in second.log if k == "V"][-1] == 23
+PS_2231A = ("2231A", "ASRL/dev/fake::INSTR", "CH3")
 
 
-def test_aldo_ramp_down(monkeypatch):
+def test_aldo_on_2231a_channel(monkeypatch):
+    from lab5015utils.instruments import keithley2231a
+
+    opened = []
+
+    def fake_2231a(port, ch):
+        opened.append((port, ch))
+        return ps
+
+    ps = FakePS(state=0)
+    ps.V = 46.0  # stale reading with the output off: ignored
+    monkeypatch.setattr(keithley2231a, "Keithley2231A", fake_2231a)
+    bias.aldo_bias(1, 3, ps=PS_2231A)
+    assert opened == [("ASRL/dev/fake::INSTR", "CH3")]
+    assert ps.log == [("V", 0.0), ("state", 1), ("V", 0), ("V", 1), ("V", 2), ("V", 3)]
+    ps.log.clear()
+    bias.aldo_bias(1, 3, k=ps, ps=PS_2231A)  # already on: nothing
+    assert ps.log == []
+    bias.aldo_bias(0, k=ps, ps=PS_2231A)
+    assert ps.log == [("V", 3), ("V", 2), ("V", 1), ("V", 0)] and ps.state == 1
+
+
+def test_aldo_main_follows_aldo_ps(monkeypatch):
     ps = FakePS(state=1)
-    ps.V = 3.4
-    monkeypatch.setattr(bias, "_open", lambda port, ch: ps)
-    bias.aldo_bias_2231a(power=0)
-    assert [v for k, v in ps.log if k == "V"] == [3, 2, 1, 0]
+    ps.V = 46.0
+    monkeypatch.setattr(bias, "ALDO_PS", PS_2231A)
+    monkeypatch.setattr(bias, "open_aldo", lambda p: (opened.append(p), ps)[1])
+    opened = []
+    assert bias.aldo_main(["--power", "1", "--no-monitor", "--ch", "CH1"]) == 0
+    assert opened == [("2231A", "ASRL/dev/fake::INSTR", "CH1")] and ps.log == []
+
+
+def test_aldo_ps_validation():
+    with pytest.raises(ValueError):
+        bias.open_aldo(("2400", "x"))
+    with pytest.raises(ValueError):
+        bias.open_aldo(("2231A", "x"))  # channel missing
 
 
 def test_febd_led_use_configured_supplies(monkeypatch):
@@ -160,4 +180,3 @@ def test_febd_led_use_configured_supplies(monkeypatch):
     bias.febd_main(["--power", "0"])
     bias.led_main(["--power", "0", "--port", "ASRL/dev/other::INSTR", "--ch", "CH3"])
     assert opened == [(bias.FEBD_PS, bias.FEBD_CH), ("ASRL/dev/other::INSTR", "CH3")]
-    assert bias.aldo_bias is bias.aldo_bias_2450

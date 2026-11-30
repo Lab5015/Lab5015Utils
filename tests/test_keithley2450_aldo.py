@@ -102,24 +102,24 @@ class Fake2450:
 
 def test_aldo_already_on_does_nothing():
     k = Fake2450(output=1, set_v=46.0)
-    bias.aldo_bias_2450(1, 46, k=k)
+    bias.aldo_bias(1, 46, k=k)
     assert k.actions == []
 
 
 def test_aldo_power_on_from_off_starts_at_zero_even_with_stale_setpoint():
     k = Fake2450(output=0, set_v=46.0)  # output off, old 46 V still programmed
-    bias.aldo_bias_2450(1, 5, k=k)
+    bias.aldo_bias(1, 5, k=k)
     assert k.actions[:4] == ["configure", ("ilimit", 0.010), ("V", 0.0), ("output", 1)]
     assert [a[1] for a in k.actions[4:]] == [0, 1, 2, 3, 4, 5]
 
 
 def test_aldo_power_off():
     k = Fake2450(output=1, set_v=3.0)
-    bias.aldo_bias_2450(0, k=k)
+    bias.aldo_bias(0, k=k)
     assert k.actions == [("V", 3.0), ("V", 2.0), ("V", 1.0), ("V", 0.0)]
     assert k.output == 1  # left on at 0 V, as in the original script
     k2 = Fake2450(output=0)
-    bias.aldo_bias_2450(0, k=k2)
+    bias.aldo_bias(0, k=k2)
     assert k2.actions == []
 
 
