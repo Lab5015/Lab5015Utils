@@ -203,3 +203,39 @@ def test_bot_answers_only_known_chats():
     telegram_bot.handle_update({"message": {"text": "/press@LabBot", "chat": {"id": -1}}}, bot, chiller, {"-1"})
     telegram_bot.handle_update({"message": {"text": "/press", "chat": {"id": 99}}}, bot, chiller, {"-1"})
     assert bot.sent == [(-1, "pressure is: 0.21 MPa"), (99, "I don't know you")]
+
+
+def test_bot_answers_for_lauda_without_pressure():
+    class Lauda:
+        def read_meas_temp(self):
+            return 18.5
+
+        def read_set_temp(self):
+            return 18.0
+
+        def check_state(self):
+            return 1
+
+    assert telegram_bot.answer("/press", Lauda()) == ["this chiller has no pressure reading"]
+    assert telegram_bot.answer("/how_is_life@Lab5015bot", Lauda())[1] == \
+        "Water temp is 18.5°C (set 18.0°C), state is 1"
+    assert telegram_bot.answer("/how_is_life", FakeChiller(press=0.2))[1].startswith("Pressure is 0.2 MPa")
+
+
+def test_get_updates_long_polling(monkeypatch):
+    calls = []
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"ok": True, "result": []}
+
+    def fake_post(url, data, timeout):
+        calls.append((url.rsplit("/", 1)[1], data, timeout))
+        return Reply()
+
+    monkeypatch.setattr(telegram.requests, "post", fake_post)
+    assert telegram.TelegramBot(token="x").get_updates(offset=5) == []
+    assert calls == [("getUpdates", {"timeout": 30, "offset": 5}, 40)]

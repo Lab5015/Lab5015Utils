@@ -44,9 +44,11 @@ class TelegramBot:
         self.token = token or get_token()
         self.timeout = timeout
 
-    def call(self, method, timeout=None, **params):
+    def call(self, method, http_timeout=None, **params):
+        """Call a Bot API method; ``params`` are its parameters (``timeout``
+        included, for getUpdates long polling)."""
         r = requests.post(API_URL.format(token=self.token, method=method), data=params,
-                          timeout=timeout or self.timeout)
+                          timeout=http_timeout or self.timeout)
         r.raise_for_status()
         reply = r.json()
         if not reply.get("ok"):
@@ -63,7 +65,7 @@ class TelegramBot:
         params = {"timeout": poll_timeout}
         if offset is not None:
             params["offset"] = offset
-        return self.call("getUpdates", timeout=poll_timeout + 10, **params)
+        return self.call("getUpdates", http_timeout=poll_timeout + 10, **params)
 
 
 class TelegramHandler(logging.Handler):
