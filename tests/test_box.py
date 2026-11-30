@@ -128,7 +128,7 @@ def test_box_data_and_downsampling(tmp_path):
 
 
 def test_access_rules():
-    m = box_monitor.Monitor("pc", [ipaddress.ip_network("193.206.156.0/23")])
+    m = box_monitor.Monitor("pc", [ipaddress.ip_network("193.206.156.0/23")], password=lambda: None, names=["pc"])
     assert m.allowed("127.0.0.1") and m.allowed("193.206.157.232") and m.allowed("193.206.156.227")
     assert not m.allowed("8.8.8.8") and not m.allowed("193.206.158.1")
     assert m.is_local("127.0.0.1", "localhost:8050") and m.is_local("::1", "[::1]:8050")
@@ -204,7 +204,7 @@ def test_poll_log_and_info(panel):
 
 def test_http_server(panel):
     p, client, log = panel
-    monitor = box_monitor.Monitor("pc-test", [], p, box_log=log)
+    monitor = box_monitor.Monitor("pc-test", [], p, box_log=log, password=lambda: None, names=["pc-test"])
     port = free_port()
     server = ThreadingHTTPServer(("127.0.0.1", port), box_monitor.make_handler(monitor))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -229,3 +229,21 @@ def test_http_server(panel):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_remote_commands_need_the_password():
+    pw = {"value": None}
+    m = box_monitor.Monitor("pc-mtd-mib01", [ipaddress.ip_network("193.206.156.0/23")],
+                            password=lambda: pw["value"], names=["pc-mtd-mib01", "pc-mtd-mib01.mib.infn.it"])
+    m.authorize("127.0.0.1", "localhost:8050", "127.0.0.1", "")  # local: no password
+    with pytest.raises(PermissionError, match="disabled"):
+        m.authorize("193.206.157.5", "pc-mtd-mib01:8050", "193.206.157.99", "")
+    pw["value"] = "s3cret"
+    m.authorize("193.206.157.5", "pc-mtd-mib01:8050", "193.206.157.99", "s3cret")
+    m.authorize("193.206.157.5", "193.206.157.99:8050", "193.206.157.99", "s3cret")  # by IP
+    with pytest.raises(PermissionError, match="wrong password"):
+        m.authorize("193.206.157.5", "pc-mtd-mib01.mib.infn.it:8050", "193.206.157.99", "guess")
+    with pytest.raises(PermissionError, match="host"):
+        m.authorize("193.206.157.5", "evil.example:8050", "193.206.157.99", "s3cret")  # DNS rebinding
+    with pytest.raises(PermissionError, match="address"):
+        m.authorize("8.8.8.8", "pc-mtd-mib01:8050", "193.206.157.99", "s3cret")

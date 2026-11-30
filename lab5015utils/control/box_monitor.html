@@ -25,6 +25,7 @@
   header { padding: 14px 16px 6px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
   header h1 { font-size: 20px; margin: 0; }
   header .sub { color: var(--muted); font-size: 13px; }
+  header .clock { margin-left: auto; font-size: 18px; font-variant-numeric: tabular-nums; }
   main { padding: 8px 16px 24px; display: grid; gap: 14px; max-width: 1400px; margin: 0 auto; }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
@@ -59,6 +60,7 @@
 <header>
   <h1 id="title">Box monitor</h1>
   <span class="sub" id="updated"></span>
+  <span class="clock" id="clock" title="time of the machine"></span>
 </header>
 <main>
   <section class="cards" id="cards"></section>
@@ -86,12 +88,13 @@
 
 <script>
 const RANGES = [["1 h", 1], ["6 h", 6], ["24 h", 24], ["3 d", 72], ["7 d", 168], ["30 d", 720], ["90 d", 2160]];
-let hours = 24, charts = {}, last = null;
+let hours = 24, charts = {}, last = null, offset = 0;  // offset: machine clock - browser clock [ms]
 try { hours = Number(localStorage.getItem("boxmon-hours")) || 24; } catch (e) {}
 
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? "–" : Number(v).toFixed(d);
-const ago = t => { const s = Math.round(Date.now() / 1000 - t); return s < 90 ? s + " s ago" : Math.round(s / 60) + " min ago"; };
+const machineNow = () => new Date(Date.now() + offset);
+const ago = t => { const s = Math.round(machineNow() / 1000 - t); return s < 90 ? s + " s ago" : Math.round(s / 60) + " min ago"; };
 
 function rangeButtons() {
   const box = document.getElementById("ranges");
@@ -144,6 +147,7 @@ function merge(t1, cols1, t2, cols2) {
 
 function render(d) {
   last = d;
+  offset = d.now * 1000 - Date.now();
   document.getElementById("title").textContent = "Box monitor – " + d.here;
   document.title = "Box Monitor " + d.here;
   const b = d.box, L = b.last;
@@ -202,8 +206,9 @@ function renderChiller(d) {
   if (document.activeElement !== setp && r.set !== null && r.set !== undefined) setp.value = r.set.toFixed(1);
 
   let note = "", enabled = true;
-  if (!d.local) { enabled = false; note = "Read-only: the chiller can be controlled only from this machine (http://localhost:" + location.port + ")."; }
-  else if (c.owner) { enabled = false; note = `The chiller is driven by ${c.owner.owner} (pid ${c.owner.pid}): commands disabled.`; }
+  if (c.owner) { enabled = false; note = `The chiller is driven by ${c.owner.owner} (pid ${c.owner.pid}): commands disabled.`; }
+  else if (!d.local && !d.remote) { enabled = false; note = "Read-only: remote commands are disabled on this machine (no BOX_MONITOR_PASSWORD)."; }
+  else if (!d.local) { note = "Remote control: the commands ask for the box monitor password."; }
   for (const id of ["b-start", "b-stop", "b-set"]) document.getElementById(id).disabled = !enabled;
   setp.disabled = !enabled;
   document.getElementById("ch-note").textContent = note;
@@ -220,14 +225,24 @@ async function load() {
   }
 }
 
+function storedPassword() { try { return sessionStorage.getItem("boxmon-pw") || ""; } catch (e) { return ""; } }
+function storePassword(pw) { try { pw ? sessionStorage.setItem("boxmon-pw", pw) : sessionStorage.removeItem("boxmon-pw"); } catch (e) {} }
+
 async function command(action, extra = {}) {
   const msg = document.getElementById("ch-msg");
   if (action === "stop" && !confirm("Stop the chiller?")) return;
+  const headers = { "Content-Type": "application/json", "X-Monitor": "1" };
+  if (last && !last.local) {
+    let pw = storedPassword();
+    if (!pw) { pw = prompt("Box monitor password:") || ""; if (!pw) return; }
+    headers["X-Monitor-Password"] = pw;
+    storePassword(pw);
+  }
   msg.textContent = "sending…"; msg.className = "msg";
   try {
-    const r = await fetch("chiller", { method: "POST", headers: { "Content-Type": "application/json", "X-Monitor": "1" },
-                                      body: JSON.stringify(Object.assign({ action }, extra)) });
+    const r = await fetch("chiller", { method: "POST", headers, body: JSON.stringify(Object.assign({ action }, extra)) });
     const j = await r.json();
+    if (r.status === 401) storePassword("");  // wrong password: ask again next time
     msg.textContent = j.msg; msg.className = "msg " + (j.ok ? "on" : "err");
   } catch (e) { msg.textContent = e.message; msg.className = "msg err"; }
   load();
@@ -237,7 +252,14 @@ document.getElementById("b-start").onclick = () => command("start");
 document.getElementById("b-stop").onclick = () => command("stop");
 document.getElementById("b-set").onclick = () => command("set", { value: Number(document.getElementById("setp").value) });
 window.addEventListener("resize", () => { if (last) render(last); });
+function tick() {
+  const d = machineNow();
+  document.getElementById("clock").textContent =
+    `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${hhmm(d)}:${two(d.getSeconds())}`;
+}
 rangeButtons();
+tick();
+setInterval(tick, 1000);
 load();
 setInterval(load, 30000);
 </script>

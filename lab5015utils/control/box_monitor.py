@@ -4,9 +4,11 @@ set point, state, pressure for the SMC) with start / stop / set point buttons.
 
 * The page is visible from this machine and from the lab network
   (``[network] lab_networks`` in ``lab.ini``); other clients get 403.
-* The chiller buttons work only from this machine (http://localhost:PORT),
-  and only when no program holds the chiller lock (box temperature PID, scans:
-  :mod:`lab5015utils.control.chiller_lock`).
+* The chiller buttons work from this machine (http://localhost:PORT) without
+  password, and from the lab network with the password ``BOX_MONITOR_PASSWORD``
+  (environment or ``~/.config/lab5015utils/.env``; remote commands are
+  refused if it is not set). Never while a program holds the chiller lock
+  (box temperature PID, scans: :mod:`lab5015utils.control.chiller_lock`).
 * A set point must be within the chiller ``set_min``/``set_max`` of
   ``lab.ini`` and not below the box dew point + ``DEW_MARGIN``, with a box
   reading younger than ``BOX_STALE`` seconds.
@@ -17,11 +19,13 @@ set point, state, pressure for the SMC) with start / stop / set point buttons.
 
 Command line: ``lab5015-box-monitor`` (port ``[network] monitor_port``, 8050).
 """
+import hmac
 import ipaddress
 import json
 import logging
 import math
 import os
+import socket
 import threading
 import time
 from datetime import datetime, timedelta
@@ -207,7 +211,7 @@ class ChillerPanel:
         if value < dp + DEW_MARGIN:
             raise ValueError(f"{value:.1f} C is below the box dew point + {DEW_MARGIN:g} C = {dp + DEW_MARGIN:.1f} C")
 
-    def command(self, req):
+    def command(self, req, source="page"):
         """Execute a page command; return a message (PermissionError / ValueError / Lab5015Error on refusal)."""
         owner = chiller_lock.holder()
         if owner is not None:
@@ -230,7 +234,7 @@ class ChillerPanel:
                 msg = "STOP"
             else:
                 raise ValueError(f"unknown command {action!r}")
-        self.log_command("page: " + msg)
+        self.log_command(f"{source}: {msg}")
         return msg
 
     def info(self, hours):
@@ -246,12 +250,39 @@ class ChillerPanel:
 
 
 # ------------------------------------------------------------------ the page
+def monitor_password():
+    """Password for the chiller commands from outside this machine, or None."""
+    pw = os.environ.get("BOX_MONITOR_PASSWORD")
+    if pw:
+        return pw
+    env_file = config.config_dir() / ".env"
+    if env_file.is_file():
+        from decouple import Config, RepositoryEnv
+
+        pw = Config(RepositoryEnv(str(env_file)))("BOX_MONITOR_PASSWORD", default="")
+    return pw or None
+
+
+def machine_names(here):
+    """Names this machine answers to (for the Host header check against DNS rebinding)."""
+    names = {here}
+    try:
+        fqdn = socket.getfqdn()
+        names.add(fqdn.lower())
+        names.update(socket.gethostbyname_ex(fqdn)[2])
+    except OSError:
+        pass
+    return names
+
+
 class Monitor:
-    def __init__(self, here, lab_networks, chiller=None, box_log=None):
+    def __init__(self, here, lab_networks, chiller=None, box_log=None, password=monitor_password, names=None):
         self.here = here
         self.lab_networks = list(lab_networks)
         self.chiller = chiller
         self.box_log = box_log
+        self.password = password  # callable: read at each command, so a change needs no restart
+        self.names = set(names) if names is not None else machine_names(here)
 
     def allowed(self, ip):
         try:
@@ -271,8 +302,29 @@ class Monitor:
         host = host_header.rsplit(":", 1)[0] if not host_header.startswith("[") else host_header.split("]")[0] + "]"
         return loopback and host in LOCAL_HOSTS
 
+    @staticmethod
+    def host_name(host_header):
+        h = host_header.strip().lower()
+        return h.split("]")[0] + "]" if h.startswith("[") else h.rsplit(":", 1)[0]
+
+    def authorize(self, ip, host_header, server_ip, given_password):
+        """Raise PermissionError unless a chiller command from this client is allowed."""
+        if self.is_local(ip, host_header):
+            return
+        if not self.allowed(ip):
+            raise PermissionError("commands not allowed from this address")
+        if self.host_name(host_header) not in self.names | {server_ip}:
+            raise PermissionError("unknown host name")  # DNS rebinding
+        password = self.password()
+        if not password:
+            raise PermissionError("remote commands disabled: set BOX_MONITOR_PASSWORD in "
+                                  "~/.config/lab5015utils/.env on this machine")
+        if not hmac.compare_digest(given_password.encode(), password.encode()):
+            time.sleep(1)  # slow down guessing
+            raise PermissionError("wrong password")
+
     def data(self, hours, local):
-        return {"now": time.time(), "here": self.here, "local": local,
+        return {"now": time.time(), "here": self.here, "local": local, "remote": bool(self.password()),
                 "box": box_data(hours, self.box_log),
                 "chiller": self.chiller.info(hours) if self.chiller else None}
 
@@ -303,24 +355,31 @@ def make_handler(monitor):
                 self.reply(404, "text/plain", b"not found")
 
         def do_POST(self):
-            # only from this machine, from the page itself: JSON body + custom header (a cross-site form
-            # cannot send them without a CORS preflight, never answered) and a localhost Host header
-            if (urlparse(self.path).path != "/chiller" or monitor.chiller is None or not self._local()
+            # only from the page itself: JSON body + custom header (a cross-site form cannot send them
+            # without a CORS preflight, never answered); from this machine with a localhost Host header,
+            # from the lab network with the password and a Host header naming this machine
+            if (urlparse(self.path).path != "/chiller" or monitor.chiller is None
                     or self.headers.get("X-Monitor") != "1"
                     or "application/json" not in self.headers.get("Content-Type", "")):
-                return self.reply(403, "application/json",
-                                  json.dumps({"ok": False, "msg": "commands only from this machine"}).encode())
+                return self.reply(403, "application/json", json.dumps({"ok": False, "msg": "forbidden"}).encode())
+            try:
+                monitor.authorize(self._client(), self.headers.get("Host", ""), self.connection.getsockname()[0],
+                                  self.headers.get("X-Monitor-Password", ""))
+            except PermissionError as e:
+                code = 401 if str(e) == "wrong password" else 403
+                return self.reply(code, "application/json", json.dumps({"ok": False, "msg": str(e)}).encode())
             req = {}
+            source = "page" if self._local() else f"page from {self._client()}"
             try:
                 req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-                msg = monitor.chiller.command(req)
+                msg = monitor.chiller.command(req, source)
                 monitor.chiller.read()
                 self.reply(200, "application/json", json.dumps({"ok": True, "msg": msg}).encode())
             except PermissionError as e:
                 self.reply(409, "application/json", json.dumps({"ok": False, "msg": str(e)}).encode())
             except Exception as e:
                 try:
-                    monitor.chiller.log_command(f"page: {req.get('action')} refused/failed: {e}")
+                    monitor.chiller.log_command(f"{source}: {req.get('action')} refused/failed: {e}")
                 except Exception:
                     pass
                 self.reply(400, "application/json", json.dumps({"ok": False, "msg": str(e)}).encode())
