@@ -110,13 +110,21 @@ function card(k, v, unit, s) {
          (s ? `<div class="s">${s}</div>` : "") + `</div>`;
 }
 
+const two = n => String(n).padStart(2, "0");
+const hhmm = d => two(d.getHours()) + ":" + two(d.getMinutes());
+const ddmm = d => two(d.getDate()) + "/" + two(d.getMonth() + 1);
+function timeTicks(u, splits) {
+  const span = (u.scales.x.max - u.scales.x.min) || 0;
+  return splits.map(v => { const d = new Date(v * 1000); return span > 2 * 86400 ? ddmm(d) + " " + hhmm(d) : hhmm(d); });
+}
+
 function plot(id, series, data) {
   const el = document.getElementById(id);
   const width = el.clientWidth || 800;
   const opts = {
     width, height: Math.max(220, Math.min(380, width * 0.4)),
-    series: [{}].concat(series),
-    axes: [{ stroke: css("--muted"), grid: { stroke: css("--line") } },
+    series: [{ value: (u, v) => v == null ? "–" : (d => ddmm(d) + " " + hhmm(d))(new Date(v * 1000)) }].concat(series),
+    axes: [{ stroke: css("--muted"), grid: { stroke: css("--line") }, values: timeTicks },
            { stroke: css("--muted"), grid: { stroke: css("--line") } }],
     scales: { x: { time: true } },
     cursor: { drag: { x: true, y: false } },
