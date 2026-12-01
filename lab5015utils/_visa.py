@@ -1,5 +1,8 @@
 """Common base for the instruments driven through pyvisa."""
 import logging
+import os
+import re
+import threading
 
 from . import config
 from .errors import CommunicationError, InstrumentError
@@ -36,6 +39,78 @@ def on_off(value):
     return "ON" if value else "OFF"
 
 
+def serial_device(portname):
+    """Device file of a serial VISA resource (``ASRL/dev/x::INSTR`` -> ``/dev/ttyUSB0``), else None."""
+    m = re.match(r"ASRL(/dev/[^:]+)::", portname or "")
+    return os.path.realpath(m.group(1)) if m else None
+
+
+class PortLock:
+    """Exclusive access to a serial port, shared by all the processes and threads.
+
+    Several programs may drive the same instrument at the same time (e.g. a
+    logger reading the currents while a run script sets the voltages): each
+    exchange (a write, or a query with its answer) holds the lock, so that an
+    answer cannot be read by another program. The lock is a ``flock`` on
+    ``var/locks/<device>.lock``; it is reentrant within the same object. If the
+    lock file cannot be used the port works without the inter-process lock.
+    """
+
+    def __init__(self, device):
+        self.path = None
+        if device:
+            try:
+                from . import config
+
+                self.path = config.var_dir("locks") / (os.path.basename(device) + ".lock")
+            except OSError as e:
+                log.warning("no lock for %s: %s", device, e)
+        self._thread_lock = threading.RLock()
+        self._depth = 0
+        self._fd = None
+
+    def _open(self):
+        for flags in (os.O_RDWR | os.O_CREAT, os.O_RDONLY):  # the file may belong to another user
+            try:
+                return os.open(self.path, flags, 0o666)
+            except OSError as e:
+                err = e
+        log.warning("no lock for %s: %s", self.path, err)
+        self.path = None
+        return None
+
+    def __enter__(self):
+        self._thread_lock.acquire()
+        try:
+            if self._depth == 0 and self.path is not None:
+                import fcntl
+
+                if self._fd is None:
+                    self._fd = self._open()
+                if self._fd is not None:
+                    fcntl.flock(self._fd, fcntl.LOCK_EX)
+            self._depth += 1
+        except BaseException:
+            self._thread_lock.release()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        try:
+            if self._depth == 0 and self._fd is not None:
+                import fcntl
+
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+        finally:
+            self._thread_lock.release()
+
+    def close(self):
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
+
+
 class VisaInstrument:
     """Thin wrapper around a pyvisa resource.
 
@@ -47,6 +122,10 @@ class VisaInstrument:
             error (timeout); before each retry the device is cleared, so that a
             late answer is not read as the answer to the next query.
         attributes: resource attributes (baud_rate, read_termination, ...).
+
+    On serial ports every exchange holds a :class:`PortLock`; use
+    ``with instrument.locked():`` to keep several exchanges together (e.g.
+    select a channel and read it).
     """
 
     retries = 0
@@ -59,10 +138,16 @@ class VisaInstrument:
         if resource is None:
             resource = open_resource(portname, **self._open_args)
         self.instr = resource
+        self._lock = PortLock(serial_device(portname))
+
+    def locked(self):
+        """Context manager holding the port for several exchanges."""
+        return self._lock
 
     def write(self, command):
         log.debug("%s <- %s", self.portname, command)
-        self.instr.write(command)
+        with self._lock:
+            self.instr.write(command)
 
     def clear(self):
         """Device clear: abort pending operations and empty the output queue."""
@@ -77,13 +162,15 @@ class VisaInstrument:
 
         for attempt in range(self.retries + 1):
             try:
-                return func()
+                with self._lock:
+                    return func()
             except (pyvisa.errors.VisaIOError, InstrumentError, OSError) as e:
                 log.warning("%s: %s failed (attempt %d/%d): %s",
                             self.portname, what, attempt + 1, self.retries + 1, e)
                 if attempt == self.retries:
                     raise CommunicationError(f"{self.portname}: {what} failed: {e}") from e
-                self.clear()
+                with self._lock:
+                    self.clear()
 
     def query(self, command):
         """Send a query and return the stripped answer."""
@@ -115,6 +202,7 @@ class VisaInstrument:
 
     def close(self):
         self.instr.close()
+        self._lock.close()
 
     def __enter__(self):
         return self

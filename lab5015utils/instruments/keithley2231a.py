@@ -4,6 +4,7 @@ Command line: ``lab5015-keithley2231a --help``, e.g.::
 
     lab5015-keithley2231a --port ASRL/dev/keithley2231A-1::INSTR --channel CH2 --set-V 3.3 --state 1
 """
+import contextlib
 import time
 
 from .. import _cli, config
@@ -20,6 +21,10 @@ class Keithley2231A(VisaInstrument):
     to all channels) is on AND the channel is enabled (``OUTP:ENAB``):
     :meth:`set_state` / :meth:`check_state` handle only the selected channel,
     :meth:`set_master_state` the common output.
+
+    Other programs may use the same instrument at the same time and select
+    another channel: every operation on a channel selects it again, holding
+    the port (see :class:`~lab5015utils._visa.PortLock`).
 
     Args:
         portname: VISA resource.
@@ -41,6 +46,13 @@ class Keithley2231A(VisaInstrument):
         self.chName = chName
         self.write(f"INST:SEL {chName}")
 
+    @contextlib.contextmanager
+    def _channel(self):
+        """Hold the port with this object's channel selected."""
+        with self.locked():
+            self.write(f"INST:SEL {self.chName}")
+            yield
+
     def get_channel(self):
         return self.chName
 
@@ -50,11 +62,13 @@ class Keithley2231A(VisaInstrument):
 
     def meas_V(self):
         """Measured voltage of the selected channel [V]."""
-        return self.query_float("MEAS:VOLT?")
+        with self._channel():
+            return self.query_float("MEAS:VOLT?")
 
     def meas_I(self):
         """Measured current of the selected channel [A]."""
-        return self.query_float("MEAS:CURR?")
+        with self._channel():
+            return self.query_float("MEAS:CURR?")
 
     def set_V(self, value):
         """Set the voltage of the selected channel [V]."""
@@ -68,19 +82,22 @@ class Keithley2231A(VisaInstrument):
         and :class:`InstrumentError` (with the instrument error) is raised if wrong.
         """
         value = int(value)
-        self.write(f"OUTP:ENAB {value}")
-        if value and not self.check_master_state():
-            self.write("OUTP 1")
+        with self._channel():
+            self.write(f"OUTP:ENAB {value}")
+            if value and not self.check_master_state():
+                self.write("OUTP 1")
         if verify:
             time.sleep(0.2)
-            state = self.check_state()
-            if state != value:
-                raise InstrumentError(f"{self.chName} output is {state} after switching it to {value} "
-                                      f"(instrument error: {self.query('SYST:ERR?')})")
+            with self._channel():
+                state = self.check_state()
+                if state != value:
+                    raise InstrumentError(f"{self.chName} output is {state} after switching it to {value} "
+                                          f"(instrument error: {self.query('SYST:ERR?')})")
 
     def check_state(self):
         """Output of the selected channel (1: common output on and channel enabled)."""
-        return int(self.check_master_state() and bool(int(self.query_float("OUTP:ENAB?"))))
+        with self._channel():
+            return int(self.check_master_state() and bool(int(self.query_float("OUTP:ENAB?"))))
 
     def set_master_state(self, value):
         """Common output of all the channels (front-panel On/Off key)."""

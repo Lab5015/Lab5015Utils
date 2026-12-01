@@ -135,3 +135,53 @@ def test_agilent():
     assert port.written[:4] == [b"SYSTem:REMote\r\n", b"*CLS\r\n", b"APPL 5.0\r\n", b"VOLT:RANG HIGH\r\n"]
     with pytest.raises(ValueError):
         ps.set_range("MEDIUM")
+
+
+def test_keithley2231a_reselects_its_channel():
+    """Another program (here another object) may have selected another channel."""
+    r = Fake2231A(master=1)
+    k1 = Keithley2231A("fake", chName="CH1", resource=r)
+    k2 = Keithley2231A("fake", chName="CH2", resource=r)
+    k2.set_state(0)
+    assert r.enabled["CH2"] == 0
+    r.written.clear()
+    k1.meas_V()
+    assert r.written == ["INST:SEL CH1"] and r.ch == "CH1"
+    assert k1.check_state() == 1 and k2.check_state() == 0
+
+
+def test_serial_port_lock_is_shared_between_processes(tmp_path):
+    import fcntl
+    import os
+    import subprocess
+    import sys
+
+    from lab5015utils import _visa
+
+    assert _visa.serial_device("TCPIP0::1.2.3.4::INSTR") is None
+    dev = tmp_path / "ttyFAKE0"
+    dev.write_text("")
+    link = tmp_path / "keithley"
+    link.symlink_to(dev)
+    assert _visa.serial_device(f"ASRL{link}::INSTR") is None  # not under /dev
+    assert _visa.serial_device("ASRL/dev/null::INSTR") == "/dev/null"
+
+    lock = _visa.PortLock("/dev/ttyFAKE0")
+    assert lock.path.name == "ttyFAKE0.lock"
+    probe = ("import fcntl, os, sys; fd = os.open(sys.argv[1], os.O_RDONLY)\n"
+             "try:\n    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); print('free')\n"
+             "except BlockingIOError:\n    print('busy')")
+
+    def other_process():
+        return subprocess.run([sys.executable, "-c", probe, str(lock.path)],
+                              capture_output=True, text=True).stdout.strip()
+
+    with lock:
+        with lock:  # reentrant
+            assert other_process() == "busy"
+        assert other_process() == "busy"
+    assert other_process() == "free"
+    lock.close()
+    fd = os.open(lock.path, os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # nobody holds it
+    os.close(fd)
