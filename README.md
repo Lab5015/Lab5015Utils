@@ -48,6 +48,9 @@ Every command prints its options with `--help`; `-v` shows the communication.
 | Box logger (Arduino SHT or 5 x DHT22) | `sensors.box_logger` | `Arduino`, `PostgresWriter` | `lab5015-box-logger` |
 | Arduino temperatures | `sensors.arduino_temp` | `read_arduino_temp()` | `lab5015-arduino-temp` |
 
+The Arduino sketches (rotating stage, box sensors, PT1000 with MAX31865, ...) are in
+`firmware/`, one folder per sketch: see `firmware/README.md`.
+
 Control loops and procedures:
 
 | What | Module | Command |

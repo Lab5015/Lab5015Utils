@@ -1,6 +1,6 @@
 """Rotating stage moved by a stepper motor on an Arduino (open loop).
 
-The Arduino firmware (``firmware/arduino_rotating_stage/goToAngle.ino``)
+The Arduino firmware (``firmware/rotating_stage/goToAngle/goToAngle.ino``)
 receives a relative angle in degrees and answers ``Rotation completed`` when
 done. Since there is no encoder, the current angle is kept in a file in the
 state directory and updated only after a completed rotation.
