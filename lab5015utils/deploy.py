@@ -25,7 +25,9 @@ UNITS_DIR = Path("~/.config/systemd/user").expanduser()
 BOT = "lab5015-telegram-bot.service"
 BOX_LOGGER = "lab5015-box-logger.service"
 BOX_MONITOR = "lab5015-box-monitor.service"
-TEMPLATES = ("lab5015-chiller-server@.service", "lab5015-chiller-alarms@.service", BOT, BOX_LOGGER, BOX_MONITOR)
+BOX_PID = "lab5015-box-temp-pid.service"  # copied only: the box monitor page starts and stops it
+TEMPLATES = ("lab5015-chiller-server@.service", "lab5015-chiller-alarms@.service", BOT, BOX_LOGGER, BOX_MONITOR,
+             BOX_PID)
 
 
 def server_unit(kind):

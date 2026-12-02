@@ -55,7 +55,7 @@ Control loops and procedures:
 
 | What | Module | Command |
 |---|---|---|
-| Box temperature PD loop on the chiller | `control.box_temp_pid` | `lab5015-box-temp-pid --target 24` |
+| Box temperature PD loop on the chiller (also started by the box page) | `control.box_temp_pid` | `lab5015-box-temp-pid --target 24` |
 | Box monitor web page (plots, chiller buttons) | `control.box_monitor` | `lab5015-box-monitor` (port 8050) |
 | SiPM power PD loop (Keithley 2231A) | `control.sipm_power_pid` | `lab5015-sipm-power-pid --target 0.435` |
 | SiPM temperature PD loop (TEC on Keithley 2450) | `control.sipm_temp_pid` | `lab5015-sipm-temp-pid --target 22` |
@@ -168,11 +168,21 @@ by hand (`ssh -L 12345:dbod-btlmilanomonitor.cern.ch:6610 mtd@lxplus.cern.ch`).
 If the database is not reachable the readings still go to the log.
 
 **Box monitor** (`lab5015-box-monitor`, http://<machine>:8050): temperature,
-humidity and dew point of the box sensors, water temperature and set point of
-the chiller, start / stop / set point buttons. Visible from the lab network
-(`lab_networks`); the buttons work only on the machine itself
-(http://localhost:8050), never below the box dew point + 2 C, and not while a
-program drives the chiller (`lab5015-box-temp-pid` holds the chiller lock,
+humidity and dew point of the box sensors, water temperature and water set
+point of the chiller, and the box temperature control. The set point on the
+page is the temperature of the **box**: "Set" stores it
+(`var/state/box_temp_target.json`) and starts the box PID (systemd user unit
+`lab5015-box-temp-pid.service`, installed by `lab5015-deploy`), which switches
+the chiller on and steers the water temperature; with the PID running, "Set"
+only changes its set point (followed from the next step, every 30 s). "Stop"
+stops the PID, which switches the chiller off. The PID keeps the water set
+point within the chiller limits of `lab.ini` and never below the box dew point
++ 2 C; each step is logged in `var/chillers/box_pid.log` and the box set point
+is drawn on the temperature plot. The page is visible from the lab network
+(`lab_networks`); the buttons work on the machine itself
+(http://localhost:8050) and from the lab network with `BOX_MONITOR_PASSWORD`,
+and not while another program drives the chiller (a PID started by hand with
+`lab5015-box-temp-pid --target 24`, the qaqc_jig GUI: chiller lock,
 `control.chiller_lock`).
 
 **Data written at run time** are in `var/` inside the repository (not in git),
@@ -183,6 +193,7 @@ var/box.log                      box readings
 var/chillers/chiller_alarms.log  chiller readings of the alarms
 var/chillers/<kind>_monitor.log  chiller readings of the box page
 var/chillers/commands.log        chiller commands sent from the box page
+var/chillers/box_pid.log         box PID steps (target, box temperature, water set point)
 var/state/                       last chiller state, chiller lock, stage offsets
 ```
 

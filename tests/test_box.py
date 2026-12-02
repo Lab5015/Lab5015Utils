@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from lab5015utils.control import box_monitor, chiller_lock
+from lab5015utils.control import box_monitor, box_temp_pid, chiller_lock
 from lab5015utils.errors import Lab5015Error
 from lab5015utils.sensors import box_logger, box_temp
 
@@ -161,44 +161,144 @@ class FakeChiller:
         self.state = v
 
 
+class FakePid:
+    """The PID systemd unit: running or not."""
+
+    def __init__(self):
+        self.running, self.calls = False, []
+
+    def active(self):
+        return self.running
+
+    def start(self):
+        self.calls.append("start")
+        self.running = True
+
+    def stop(self):
+        self.calls.append("stop")
+        self.running = False
+
+
 @pytest.fixture
 def panel(tmp_path, state_dir):
     log = tmp_path / "box.log"
     write_box_log(log, temps=(24.0,), rh=50.0)  # dew point ~12.9 C
     client = FakeChiller()
-    p = box_monitor.ChillerPanel("smc", "tcp://x", "pc", (10.0, 35.0), box_log=log, client=client)
+    pid = FakePid()
+    p = box_monitor.ChillerPanel("smc", "tcp://x", "pc", (10.0, 35.0), box_log=log, client=client, pid=pid)
+    p.fake_pid = pid
     return p, client, log
 
 
-def test_chiller_commands_and_safety(panel):
+def test_set_starts_the_pid_with_a_box_set_point(panel):
     p, client, log = panel
-    assert p.command({"action": "set", "value": 18.04}) == "set point 18.0 C"
+    pid = p.fake_pid
+    assert p.command({"action": "set", "value": 18.04}) == "box set point 18.0 C: PID started"
+    assert pid.calls == ["start"] and box_temp_pid.read_target() == 18.0
+    assert "running" in p.command({"action": "set", "value": 20})  # running: only the set point changes
+    assert pid.calls == ["start"] and box_temp_pid.read_target() == 20.0
+    assert client.calls == []  # the page never sets the water itself
+    assert p.command({"action": "stop"}) == "STOP: PID stopped, chiller off"
+    assert pid.calls == ["start", "stop"] and client.calls == []
+    assert p.command({"action": "stop"}) == "STOP: chiller off"  # no PID: the chiller directly
+    assert client.calls == [("state", 0)]
+    assert "PID started" in p.command({"action": "start"})  # with the stored set point
+    assert len(p.last_commands()) == 5
+
+
+def test_box_set_point_safety(panel):
+    p, client, log = panel
     with pytest.raises(ValueError, match="dew point"):
         p.command({"action": "set", "value": 14.0})  # below 12.9 + 2
     with pytest.raises(ValueError, match="limits"):
         p.command({"action": "set", "value": 40})
-    p.command({"action": "start"})
-    p.command({"action": "stop"})
-    assert client.calls == [("set", 18.0), ("state", 1), ("state", 0)]
-    assert len(p.last_commands()) == 3
     write_box_log(log, temps=(24.0,), age=600)  # stale box reading: no set point
     with pytest.raises(ValueError, match="recent"):
         p.command({"action": "set", "value": 20})
+    with pytest.raises(ValueError, match="no box set point"):
+        p.command({"action": "start"})
+    assert p.fake_pid.calls == [] and box_temp_pid.read_target() is None
 
 
-def test_commands_refused_while_a_script_drives_the_chiller(panel):
+def test_commands_refused_while_another_program_drives_the_chiller(panel):
     p, client, _ = panel
-    with chiller_lock.ChillerLock("lab5015-box-temp-pid"):
-        with pytest.raises(PermissionError, match="box-temp-pid"):
+    with chiller_lock.ChillerLock("qaqc-gui"):
+        with pytest.raises(PermissionError, match="qaqc-gui"):
             p.command({"action": "stop"})
+    # a PID started by hand (the unit is not running): refused too
+    with chiller_lock.ChillerLock("lab5015-box-temp-pid (box set point from the command line)"):
+        with pytest.raises(PermissionError, match="command line"):
+            p.command({"action": "set", "value": 20})
+        assert p.info(1)["owner"]["owner"].startswith("lab5015-box-temp-pid")
+        # the page's own PID (unit running) holds the lock: commands allowed
+        p.fake_pid.running = True
+        assert "running" in p.command({"action": "set", "value": 20})
+        assert p.info(1)["owner"] is None and p.info(1)["pid"]["running"]
     assert client.calls == []
+
+
+# ------------------------------------------------------------------ the PID
+class PidChiller(FakeChiller):
+    def read_meas_temp(self):
+        return self.set
+
+
+def make_loop(tmp_path, box, **kw):
+    """PID loop reading the box from the list ``box`` = [(T, RH), ...]."""
+    chiller = PidChiller()
+    lines = []
+    loop = box_temp_pid.BoxTempPID(chiller, kw.pop("target", 20.0), kw.pop("limits", (10.0, 35.0)),
+                                   box_reader=lambda: box, log_path=tmp_path / "pid.log", out=lines.append, **kw)
+    return loop, chiller, lines
+
+
+def test_pid_keeps_the_water_above_the_dew_point(tmp_path, state_dir):
+    box = [(24.0, 60.0)]  # dew point ~15.8 C
+    loop, chiller, lines = make_loop(tmp_path, box, target=16.0)
+    assert loop.bounds(box_temp_pid.dew_point(24.0, 60.0))[0] == pytest.approx(15.8 + 2, abs=0.05)
+    loop.start()
+    assert chiller.set == pytest.approx(17.8, abs=0.05)  # target 16 is below dew point + 2
+    for _ in range(5):
+        assert loop.step() >= 17.7  # the box is too warm: the PID pushes down, the dew point stops it
+    assert any("dew point" in x for x in lines)
+    rows = (tmp_path / "pid.log").read_text().splitlines()
+    assert len(rows) == 6 and rows[-1].split()[2] == "16.00"
+
+
+def test_pid_follows_a_new_set_point_and_adds_small_steps(tmp_path, state_dir):
+    box = [(20.0, 30.0)]
+    box_temp_pid.write_target(20.0)
+    loop, chiller, _ = make_loop(tmp_path, box, target=20.0, kp=0.01, kd=0.0, follow_file=True)
+    loop.start()
+    assert chiller.set == 20.0
+    box[0] = (20.3, 30.0)  # 0.3 C too warm: steps of 0.003 C, invisible one by one
+    for _ in range(40):
+        loop.step()
+    assert chiller.set == pytest.approx(20.0 - 40 * 0.003, abs=0.051)  # but they add up
+    box_temp_pid.write_target(25.0)  # new set point from the page
+    loop.step()
+    assert loop.target == 25.0 and loop.pid.setpoint == 25.0
+    with pytest.raises(ValueError):
+        loop.set_target(50)
+
+
+def test_pid_target_file(state_dir):
+    assert box_temp_pid.read_target() is None
+    box_temp_pid.write_target(23.456, "test")
+    assert box_temp_pid.read_target() == 23.46
+    box_temp_pid.target_path().write_text("garbage")
+    assert box_temp_pid.read_target() is None
 
 
 def test_poll_log_and_info(panel):
     p, client, _ = panel
     p.poll_once()
+    box_temp_pid.write_target(21.0)
+    with open(box_temp_pid.pid_log_path(), "a") as f:
+        f.write(datetime.now().strftime("%Y-%m-%d %H:%M:%S") + " 21.00 23.900 18.5\n")
     info = p.info(1)
     assert info["last"]["ok"] and info["last"]["press"] == 0.2 and info["W"] == [19.5]
+    assert info["P"] == [21.0] and info["pid"] == {"running": False, "target": 21.0, "since": None}
     assert info["min_set"] == pytest.approx(round(box_temp.dew_point(24.0, 50.0) + 2, 1))
 
 
@@ -222,10 +322,10 @@ def test_http_server(panel):
                 return json.loads(e.read())
 
         good = {"Content-Type": "application/json", "X-Monitor": "1", "Host": "localhost"}
-        assert post({"action": "start"}, good)["ok"] and client.state == 1
+        assert post({"action": "set", "value": 20}, good)["ok"] and p.fake_pid.running
         assert not post({"action": "stop"}, {"Content-Type": "application/json"})["ok"]  # no custom header
         assert not post({"action": "stop"}, dict(good, Host="evil.example"))["ok"]
-        assert client.state == 1
+        assert p.fake_pid.running
     finally:
         server.shutdown()
         server.server_close()

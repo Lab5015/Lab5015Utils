@@ -9,13 +9,13 @@
 <style>
   :root {
     --bg: #f6f7f9; --card: #ffffff; --text: #1d2430; --muted: #667085; --line: #e3e6eb;
-    --temp: #d9480f; --hum: #1971c2; --dew: #0c8599; --water: #7048e8; --setp: #ae3ec9;
+    --temp: #d9480f; --hum: #1971c2; --dew: #0c8599; --water: #7048e8; --setp: #ae3ec9; --target: #2b8a3e;
     --ok: #2b8a3e; --off: #868e96; --warn: #e67700; --err: #c92a2a;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2c3340;
-      --temp: #ff8a4c; --hum: #74c0fc; --dew: #66d9e8; --water: #b197fc; --setp: #e599f7;
+      --temp: #ff8a4c; --hum: #74c0fc; --dew: #66d9e8; --water: #b197fc; --setp: #e599f7; --target: #69db7c;
       --ok: #69db7c; --off: #adb5bd; --warn: #ffc078; --err: #ff8787;
     }
   }
@@ -66,14 +66,16 @@
   <section class="cards" id="cards"></section>
 
   <section class="panel" id="chiller" hidden>
-    <h2><span id="ch-name">Chiller</span> <span class="badge" id="ch-state">?</span></h2>
+    <h2><span id="ch-name">Chiller</span> <span class="badge" id="ch-state">?</span>
+        <span class="badge" id="pid-state" title="box temperature PID">PID ?</span></h2>
     <div class="cards" id="ch-cards"></div>
     <div class="controls">
-      <button class="primary" id="b-start">Start</button>
-      <button class="danger" id="b-stop">Stop</button>
-      <label>Set point <input type="number" id="setp" step="0.1"> °C</label>
-      <button id="b-set">Set</button>
+      <label>Box set point <input type="number" id="setp" step="0.1"> °C</label>
+      <button class="primary" id="b-set" title="store the box set point and start the PID (or change its set point)">Set</button>
+      <button class="danger" id="b-stop" title="stop the PID and switch the chiller off">Stop</button>
     </div>
+    <div class="note">The set point is the temperature of the box: the PID steers the chiller water
+      (never below the dew point + margin). Stop switches the PID and the chiller off.</div>
     <div class="msg" id="ch-msg"></div>
     <div class="note" id="ch-note"></div>
     <ul class="cmds" id="ch-cmds"></ul>
@@ -137,12 +139,15 @@ function plot(id, series, data) {
   charts[id] = new uPlot(opts, data, el);
 }
 
-function merge(t1, cols1, t2, cols2) {
-  // align two series on a common time axis (null where missing)
-  const times = Array.from(new Set(t1.concat(t2))).sort((a, b) => a - b);
-  const idx1 = new Map(t1.map((t, i) => [t, i])), idx2 = new Map(t2.map((t, i) => [t, i]));
-  return [times].concat(cols1.map(c => times.map(t => idx1.has(t) ? c[idx1.get(t)] : null)))
-                .concat(cols2.map(c => times.map(t => idx2.has(t) ? c[idx2.get(t)] : null)));
+function merge(...groups) {
+  // groups: [times, [columns]]; align them on a common time axis (null where missing)
+  const times = Array.from(new Set(groups.flatMap(g => g[0]))).sort((a, b) => a - b);
+  let out = [times];
+  for (const [t, cols] of groups) {
+    const idx = new Map(t.map((x, i) => [x, i]));
+    out = out.concat(cols.map(c => times.map(x => idx.has(x) ? c[idx.get(x)] : null)));
+  }
+  return out;
 }
 
 function render(d) {
@@ -170,9 +175,17 @@ function render(d) {
   let boxCols = [b.Tmean].concat(b.T.length > 1 ? b.T : []).concat([b.DP]);
   let tdata;
   if (c) {
+    temp.push({ label: "box set point", stroke: css("--target"), width: 2, dash: [8, 4], spanGaps: false });
     temp.push({ label: "water", stroke: css("--water"), width: 1.5, spanGaps: true });
-    temp.push({ label: "set point", stroke: css("--setp"), width: 1.5, dash: [3, 3], spanGaps: true });
-    tdata = merge(b.t, boxCols, c.t, [c.W, c.S]);
+    temp.push({ label: "water set point", stroke: css("--setp"), width: 1.5, dash: [3, 3], spanGaps: true });
+    tdata = merge([b.t, boxCols], [c.pt || [], [c.P || []]], [c.t, [c.W, c.S]]);
+    // box set point: one value every PID step (30 s); hold it between steps, break it where the PID was off
+    const col = tdata[1 + boxCols.length];
+    let lastT = null, lastV = null;
+    for (let i = 0; i < col.length; i++) {
+      if (col[i] !== null) { lastT = tdata[0][i]; lastV = col[i]; }
+      else if (lastT !== null && tdata[0][i] - lastT <= 90) col[i] = lastV;
+    }
   } else {
     tdata = [b.t].concat(boxCols);
   }
@@ -196,20 +209,29 @@ function renderChiller(d) {
   else if (r.state) { st.textContent = "ON"; st.className = "badge on"; }
   else { st.textContent = "OFF"; st.className = "badge off"; }
 
-  let cards = card("Water", fmt(r.water), "°C", r.time ? ago(r.time) : "") + card("Set point", fmt(r.set, 1), "°C", "");
+  const P = c.pid || {};
+  const ps = document.getElementById("pid-state");
+  if (P.running) { ps.textContent = "PID ON → " + fmt(P.target, 1) + " °C"; ps.className = "badge on"; }
+  else if (c.owner) { ps.textContent = "driven by another program"; ps.className = "badge warn"; }
+  else { ps.textContent = "PID off"; ps.className = "badge off"; }
+
+  let cards = card("Box set point", P.running ? fmt(P.target, 1) : "–", "°C",
+                   P.running ? (P.since ? "PID since " + (t => ddmm(t) + " " + hhmm(t))(new Date(P.since * 1000)) : "PID running") : "PID off");
+  cards += card("Water", fmt(r.water), "°C", r.time ? ago(r.time) : "") + card("Water set point", fmt(r.set, 1), "°C", P.running ? "chosen by the PID" : "");
   if (c.has_press) cards += card("Pressure", fmt(r.press, 3), "MPa", "");
-  cards += card("Min set point", fmt(c.min_set, 1), "°C", `dew point + ${c.margin} °C, limits ${c.limits[0]}–${c.limits[1]}`);
+  cards += card("Min box set point", fmt(c.min_set, 1), "°C", `dew point + ${c.margin} °C, limits ${c.limits[0]}–${c.limits[1]}`);
   document.getElementById("ch-cards").innerHTML = cards;
 
   const setp = document.getElementById("setp");
   setp.min = c.min_set ?? c.limits[0]; setp.max = c.limits[1];
-  if (document.activeElement !== setp && r.set !== null && r.set !== undefined) setp.value = r.set.toFixed(1);
+  const shown = P.target ?? (d.box.last ? Math.round(d.box.last.Tmean * 10) / 10 : null);
+  if (document.activeElement !== setp && shown !== null && shown !== undefined && !setp.dataset.edited) setp.value = Number(shown).toFixed(1);
 
   let note = "", enabled = true;
   if (c.owner) { enabled = false; note = `The chiller is driven by ${c.owner.owner} (pid ${c.owner.pid}): commands disabled.`; }
   else if (!d.local && !d.remote) { enabled = false; note = "Read-only: remote commands are disabled on this machine (no BOX_MONITOR_PASSWORD)."; }
   else if (!d.local) { note = "Remote control: the commands ask for the box monitor password."; }
-  for (const id of ["b-start", "b-stop", "b-set"]) document.getElementById(id).disabled = !enabled;
+  for (const id of ["b-stop", "b-set"]) document.getElementById(id).disabled = !enabled;
   setp.disabled = !enabled;
   document.getElementById("ch-note").textContent = note;
   document.getElementById("ch-cmds").innerHTML = (c.commands || []).map(x => `<li>${x.replace(/</g, "&lt;")}</li>`).join("");
@@ -230,7 +252,8 @@ function storePassword(pw) { try { pw ? sessionStorage.setItem("boxmon-pw", pw) 
 
 async function command(action, extra = {}) {
   const msg = document.getElementById("ch-msg");
-  if (action === "stop" && !confirm("Stop the chiller?")) return;
+  if (action === "stop" && !confirm(last && last.chiller && last.chiller.pid && last.chiller.pid.running
+                                    ? "Stop the PID and switch the chiller off?" : "Switch the chiller off?")) return;
   const headers = { "Content-Type": "application/json", "X-Monitor": "1" };
   if (last && !last.local) {
     let pw = storedPassword();
@@ -248,9 +271,13 @@ async function command(action, extra = {}) {
   load();
 }
 
-document.getElementById("b-start").onclick = () => command("start");
 document.getElementById("b-stop").onclick = () => command("stop");
-document.getElementById("b-set").onclick = () => command("set", { value: Number(document.getElementById("setp").value) });
+document.getElementById("b-set").onclick = () => {
+  const el = document.getElementById("setp");
+  delete el.dataset.edited;
+  command("set", { value: Number(el.value) });
+};
+document.getElementById("setp").addEventListener("input", e => { e.target.dataset.edited = "1"; });
 window.addEventListener("resize", () => { if (last) render(last); });
 function tick() {
   const d = machineNow();

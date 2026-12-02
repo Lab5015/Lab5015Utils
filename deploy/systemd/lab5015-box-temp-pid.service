@@ -1,0 +1,12 @@
+[Unit]
+# copied by lab5015-deploy; started and stopped by the box monitor page ("Set" / "Stop"),
+# never at boot (no [Install] section). Box set point in var/state/box_temp_target.json.
+Description=Lab5015 box temperature PID (box set point from the box monitor page)
+After=network-online.target lab5015-box-logger.service
+
+[Service]
+ExecStart=%h/.local/bin/lab5015-box-temp-pid --from-page
+# on stop (SIGTERM) the PID switches the chiller off: leave it the time to do it
+TimeoutStopSec=60
+Restart=on-abnormal
+RestartSec=30

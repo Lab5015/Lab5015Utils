@@ -1,17 +1,26 @@
 """Web page of the climatic box of this machine: temperature, humidity and
 dew point of the box sensors, and the chiller cooling it (water temperature,
-set point, state, pressure for the SMC) with start / stop / set point buttons.
+water set point, state, pressure for the SMC).
+
+The set point on the page is the temperature of the **box**: "Set" stores it
+and starts the box temperature PID (systemd user unit
+``lab5015-box-temp-pid.service``, :mod:`lab5015utils.control.box_temp_pid`),
+which switches the chiller on and steers the water temperature; with the PID
+already running "Set" only changes its set point. "Stop" stops the PID, which
+switches the chiller off (or switches the chiller off directly if no PID runs).
 
 * The page is visible from this machine and from the lab network
   (``[network] lab_networks`` in ``lab.ini``); other clients get 403.
 * The chiller buttons work from this machine (http://localhost:PORT) without
   password, and from the lab network with the password ``BOX_MONITOR_PASSWORD``
   (environment or ``~/.config/lab5015utils/.env``; remote commands are
-  refused if it is not set). Never while a program holds the chiller lock
-  (box temperature PID, scans: :mod:`lab5015utils.control.chiller_lock`).
-* A set point must be within the chiller ``set_min``/``set_max`` of
-  ``lab.ini`` and not below the box dew point + ``DEW_MARGIN``, with a box
-  reading younger than ``BOX_STALE`` seconds.
+  refused if it is not set). Never while another program holds the chiller
+  lock (a PID started by hand, the qaqc_jig GUI, scans:
+  :mod:`lab5015utils.control.chiller_lock`).
+* A box set point must be within the chiller ``set_min``/``set_max`` of
+  ``lab.ini`` (and 10-40 C) and not below the box dew point + ``DEW_MARGIN``,
+  with a box reading younger than ``BOX_STALE`` seconds; the PID itself keeps
+  the water above the dew point + ``DEW_MARGIN`` at every step.
 * Box data come from ``var/box.log`` (written by lab5015-box-logger), the
   chiller is read every ``CHILLER_POLL`` s and logged in
   ``var/chillers/<kind>_monitor.log``; every command (or refusal) is logged in
@@ -26,6 +35,7 @@ import logging
 import math
 import os
 import socket
+import subprocess
 import threading
 import time
 from datetime import datetime, timedelta
@@ -36,7 +46,7 @@ from urllib.parse import parse_qs, urlparse
 from .. import _cli, config, locations
 from ..errors import Lab5015Error
 from ..sensors.box_temp import box_log_path, dew_point, mean
-from . import chiller_lock
+from . import box_temp_pid, chiller_lock
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +58,8 @@ CHILLER_POLL = 20.0  # s between chiller readings
 DEW_MARGIN = 2.0  # set point >= box dew point + DEW_MARGIN
 BOX_STALE = 120.0  # s: no set point / start without a younger box reading
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "::1")
+PID_UNIT = "lab5015-box-temp-pid.service"
+PID_PERIOD = 30.0  # s between PID log lines
 
 
 # ------------------------------------------------------------------ log files
@@ -134,15 +146,45 @@ def box_dew(path=None):
     return (max(dps) if dps else None), time.time() - r[0]
 
 
+# ------------------------------------------------------------ the box PID
+class PidService:
+    """The box temperature PID as a systemd user unit, started and stopped by the page."""
+
+    def __init__(self, unit=PID_UNIT, run=None):
+        self.unit = unit
+        self.run = run or self._systemctl
+
+    @staticmethod
+    def _systemctl(*args):
+        r = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=90)
+        return r.returncode, (r.stdout + r.stderr).strip()
+
+    def active(self):
+        return self.run("is-active", self.unit)[0] == 0
+
+    def start(self):
+        code, out = self.run("start", self.unit)
+        if code:
+            raise Lab5015Error(f"cannot start {self.unit}: {out}")
+
+    def stop(self):
+        code, out = self.run("stop", self.unit)
+        if code:
+            raise Lab5015Error(f"cannot stop {self.unit}: {out}")
+
+
 # --------------------------------------------------------------- the chiller
 class ChillerPanel:
     """Serialised access to the chiller cooling this box, with its log."""
 
-    def __init__(self, kind, address, machine, limits, box_log=None, client=None):
+    def __init__(self, kind, address, machine, limits, box_log=None, client=None, pid=None):
         self.kind = kind
         self.machine = machine
-        self.set_min, self.set_max = limits
+        # box set points: within the chiller limits and the PID safe range
+        self.set_min = max(limits[0], box_temp_pid.MIN_TEMP_SAFE)
+        self.set_max = min(limits[1], box_temp_pid.MAX_TEMP_SAFE)
         self.box_log = box_log
+        self.pid = pid or PidService()
         if client is None:
             from ..alarms.chiller_alarms import open_chiller
 
@@ -203,49 +245,77 @@ class ChillerPanel:
         return round(max(dp + DEW_MARGIN, self.set_min), 1)
 
     def check_setpoint(self, value):
+        """A box set point the PID may aim at."""
         if not self.set_min <= value <= self.set_max:
-            raise ValueError(f"set point outside the limits {self.set_min:g}-{self.set_max:g} C")
+            raise ValueError(f"box set point outside the limits {self.set_min:g}-{self.set_max:g} C")
         dp, age = box_dew(self.box_log)
         if dp is None or age > BOX_STALE:
             raise ValueError("no recent box reading: dew point unknown")
         if value < dp + DEW_MARGIN:
             raise ValueError(f"{value:.1f} C is below the box dew point + {DEW_MARGIN:g} C = {dp + DEW_MARGIN:.1f} C")
 
-    def command(self, req, source="page"):
-        """Execute a page command; return a message (PermissionError / ValueError / Lab5015Error on refusal)."""
+    def control(self):
+        """(PID unit running, current lock holder or None, holder is someone else than the page PID)."""
+        running = self.pid.active()
         owner = chiller_lock.holder()
-        if owner is not None:
+        foreign = owner is not None and not (running and str(owner.get("owner", "")).startswith(box_temp_pid.OWNER))
+        return running, owner, foreign
+
+    def command(self, req, source="page"):
+        """Execute a page command; return a message (PermissionError / ValueError / Lab5015Error on refusal).
+
+        set: store the box set point, start the PID if it is not running; start: start the PID with
+        the stored box set point; stop: stop the PID (it switches the chiller off), or the chiller.
+        """
+        running, owner, foreign = self.control()
+        if foreign:
             raise PermissionError(f"the chiller is driven by {owner.get('owner')} (pid {owner.get('pid')}): "
                                   "commands from the page are disabled")
         action = req.get("action")
-        with self.lock:
-            if action == "set":
-                value = round(float(req.get("value")), 1)
-                self.check_setpoint(value)
-                self.client.write_set_temp(value)
-                msg = f"set point {value:.1f} C"
-            elif action == "start":
-                value = float(self.client.read_set_temp())
-                self.check_setpoint(value)
-                self.client.set_state(1)
-                msg = f"START (set point {value:.1f} C)"
-            elif action == "stop":
-                self.client.set_state(0)
-                msg = "STOP"
+        if action == "set":
+            value = round(float(req.get("value")), 1)
+            self.check_setpoint(value)
+            box_temp_pid.write_target(value, source)
+            if running:
+                msg = f"box set point {value:.1f} C (PID running: followed from its next step)"
             else:
-                raise ValueError(f"unknown command {action!r}")
+                self.pid.start()
+                msg = f"box set point {value:.1f} C: PID started"
+        elif action == "start":
+            value = box_temp_pid.read_target()
+            if value is None:
+                raise ValueError("no box set point yet: use Set")
+            self.check_setpoint(value)
+            if not running:
+                self.pid.start()
+            msg = f"PID started (box set point {value:.1f} C)"
+        elif action == "stop":
+            if running:
+                self.pid.stop()
+                msg = "STOP: PID stopped, chiller off"
+            else:
+                with self.lock:
+                    self.client.set_state(0)
+                msg = "STOP: chiller off"
+        else:
+            raise ValueError(f"unknown command {action!r}")
         self.log_command(f"{source}: {msg}")
         return msg
 
     def info(self, hours):
         rows = downsample(parse_rows(tail_lines(self.data_log, hours, CHILLER_POLL), hours))
+        prow = downsample(parse_rows(tail_lines(box_temp_pid.pid_log_path(), hours, PID_PERIOD), hours))
+        running, owner, foreign = self.control()
         return {
             "kind": self.kind.upper(), "machine": self.machine, "last": self.last,
-            "owner": chiller_lock.holder(), "min_set": self.min_set(),
+            "owner": owner if foreign else None, "min_set": self.min_set(),
             "limits": [self.set_min, self.set_max], "margin": DEW_MARGIN, "has_press": self.has_press,
+            "pid": {"running": running, "target": box_temp_pid.read_target(),
+                    "since": (owner or {}).get("since") if running else None},
             "commands": self.last_commands(),
             "t": [round(r[0]) for r in rows],
             "W": [num(r[1]) for r in rows], "S": [num(r[2]) for r in rows],
+            "pt": [round(r[0]) for r in prow], "P": [num(r[1]) for r in prow],
         }
 
 
