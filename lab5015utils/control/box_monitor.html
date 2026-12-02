@@ -55,8 +55,9 @@
   .uplot { font-family: inherit; color: var(--text); }
   .u-legend { font-size: 12px; }
   /* fixed-width values: the legend does not change size while the cursor moves */
-  .u-legend .u-value { display: inline-block; min-width: 6ch; text-align: left; font-variant-numeric: tabular-nums; }
-  .u-legend .u-series:first-child .u-value { min-width: 11ch; }
+  .u-legend .u-value { display: inline-block; width: 7ch; text-align: left; white-space: nowrap;
+                       font-variant-numeric: tabular-nums; }   /* room for "-12.34" */
+  .u-legend .u-series:first-child .u-value { width: 12ch; }    /* "02/12 13:01" */
   .chart-tools { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 </style>
 </head>
