@@ -54,6 +54,10 @@
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .uplot { font-family: inherit; color: var(--text); }
   .u-legend { font-size: 12px; }
+  /* fixed-width values: the legend does not change size while the cursor moves */
+  .u-legend .u-value { display: inline-block; min-width: 6ch; text-align: left; font-variant-numeric: tabular-nums; }
+  .u-legend .u-series:first-child .u-value { min-width: 11ch; }
+  .chart-tools { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -81,8 +85,10 @@
     <ul class="cmds" id="ch-cmds"></ul>
   </section>
 
-  <section class="panel">
+  <section class="panel chart-tools">
     <div class="ranges" id="ranges"></div>
+    <div><span class="note">drag: zoom (horizontal → time only, vertical → y only) · double click: reset</span>
+      <button id="b-reset" title="time and y axes back to the default">Reset zoom</button></div>
   </section>
   <section class="panel"><h2>Temperature [°C]</h2><div class="chart" id="c-temp"></div></section>
   <section class="panel"><h2>Relative humidity [%]</h2><div class="chart" id="c-hum"></div></section>
@@ -90,7 +96,7 @@
 
 <script>
 const RANGES = [["1 h", 1], ["6 h", 6], ["24 h", 24], ["3 d", 72], ["7 d", 168], ["30 d", 720], ["90 d", 2160]];
-let hours = 24, charts = {}, last = null, offset = 0;  // offset: machine clock - browser clock [ms]
+let hours = 24, charts = {}, zoom = {}, last = null, offset = 0;  // zoom[id] = {x: [min, max], y: [min, max]} set by the user  // offset: machine clock - browser clock [ms]
 try { hours = Number(localStorage.getItem("boxmon-hours")) || 24; } catch (e) {}
 
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -105,7 +111,7 @@ function rangeButtons() {
     const b = document.createElement("button");
     b.textContent = label;
     if (h === hours) b.className = "sel";
-    b.onclick = () => { hours = h; try { localStorage.setItem("boxmon-hours", h); } catch (e) {} rangeButtons(); load(); };
+    b.onclick = () => { hours = h; zoom = {}; try { localStorage.setItem("boxmon-hours", h); } catch (e) {} rangeButtons(); load(); };
     box.appendChild(b);
   }
 }
@@ -134,20 +140,56 @@ function shades(hue0, hue1, n) {
   });
 }
 
-function plot(id, series, data, yrange) {
+function plot(id, series, data, yrange, digits) {
   const el = document.getElementById(id);
   const width = el.clientWidth || 800;
+  const value = (u, v) => v == null ? "–" : v.toFixed(digits);
   const opts = {
     width, height: Math.max(220, Math.min(380, width * 0.4)),
-    series: [{ value: (u, v) => v == null ? "–" : (d => ddmm(d) + " " + hhmm(d))(new Date(v * 1000)) }].concat(series),
+    series: [{ value: (u, v) => v == null ? "–" : (d => ddmm(d) + " " + hhmm(d))(new Date(v * 1000)) }]
+              .concat(series.map(s => Object.assign({ value }, s))),
     axes: [{ stroke: css("--muted"), grid: { stroke: css("--line") }, values: timeTicks },
            { stroke: css("--muted"), grid: { stroke: css("--line") } }],
-    scales: { x: { time: true }, y: yrange ? { auto: false, range: yrange } : {} },
-    cursor: { drag: { x: true, y: false } },
+    scales: { x: { time: true }, y: { auto: false, range: yrange } },
+    // drag a box to zoom on both axes; a mostly horizontal (vertical) drag zooms time (y) only.
+    // The zoom is applied here (not by uPlot) so that it can be kept when the data are reloaded.
+    cursor: { drag: { x: true, y: true, uni: 30, setScale: false },
+              bind: { dblclick: () => () => { resetZoom(id); return null; } } },
+    hooks: {
+      setSelect: [u => {
+        const s = u.select, W = u.over.clientWidth, H = u.over.clientHeight;
+        if (s.width < 2 && s.height < 2) return;
+        const z = zoom[id] = zoom[id] || {};
+        if (s.width < W - 1) z.x = [u.posToVal(s.left, "x"), u.posToVal(s.left + s.width, "x")];
+        if (s.height < H - 1) z.y = [u.posToVal(s.top + s.height, "y"), u.posToVal(s.top, "y")];
+        u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
+        applyZoom(u, z);
+      }],
+      // the page reloads the data every 30 s: keep the zoom (after uPlot has finished its first update)
+      ready: [u => queueMicrotask(() => applyZoom(u, zoom[id]))],
+    },
   };
   if (charts[id]) charts[id].destroy();
   el.innerHTML = "";
   charts[id] = new uPlot(opts, data, el);
+  charts[id].defaultY = yrange;
+}
+
+function applyZoom(u, z) {
+  if (!z) return;
+  if (z.x) u.setScale("x", { min: z.x[0], max: z.x[1] });
+  if (z.y) u.setScale("y", { min: z.y[0], max: z.y[1] });
+}
+
+function resetZoom(id) {
+  for (const k of id ? [id] : Object.keys(charts)) {
+    const u = charts[k];
+    delete zoom[k];
+    if (!u) continue;
+    const t = u.data[0];
+    if (t.length) u.setScale("x", { min: t[0], max: t[t.length - 1] });
+    u.setScale("y", { min: u.defaultY[0], max: u.defaultY[1] });
+  }
 }
 
 function merge(...groups) {
@@ -200,11 +242,11 @@ function render(d) {
   } else {
     tdata = [b.t].concat(boxCols);
   }
-  plot("c-temp", temp, tdata, [5, 40]);
+  plot("c-temp", temp, tdata, [5, 40], 2);
   const humCols = b.RH.length > 1 ? shades(185, 235, b.RH.length) : [css("--hum")];
   const hum = b.RH.map((_, i) => ({ label: b.RH.length > 1 ? "sensor " + i : "box", stroke: humCols[i],
                                     width: b.RH.length > 1 ? 1.5 : 2, spanGaps: true }));
-  plot("c-hum", hum, [b.t].concat(b.RH), [10, 90]);
+  plot("c-hum", hum, [b.t].concat(b.RH), [10, 90], 1);
 
   renderChiller(d);
 }
@@ -283,6 +325,7 @@ async function command(action, extra = {}) {
   load();
 }
 
+document.getElementById("b-reset").onclick = () => resetZoom();
 document.getElementById("b-stop").onclick = () => command("stop");
 document.getElementById("b-set").onclick = () => {
   const el = document.getElementById("setp");
