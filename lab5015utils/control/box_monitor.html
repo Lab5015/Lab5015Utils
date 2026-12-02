@@ -123,7 +123,18 @@ function timeTicks(u, splits) {
   return splits.map(v => { const d = new Date(v * 1000); return span > 2 * 86400 ? ddmm(d) + " " + hhmm(d) : hhmm(d); });
 }
 
-function plot(id, series, data) {
+function shades(hue0, hue1, n) {
+  // n distinguishable shades between two hues (red: 345->25, blue: 185->235), lighter in dark mode
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  return Array.from({ length: n }, (_, i) => {
+    const f = n > 1 ? i / (n - 1) : 0.5;
+    const h = (hue0 + f * (hue1 - hue0) + 360) % 360;
+    const l = (dark ? 62 : 42) + (i % 2 ? 8 : 0);
+    return `hsl(${h.toFixed(0)}, 75%, ${l}%)`;
+  });
+}
+
+function plot(id, series, data, yrange) {
   const el = document.getElementById(id);
   const width = el.clientWidth || 800;
   const opts = {
@@ -131,7 +142,7 @@ function plot(id, series, data) {
     series: [{ value: (u, v) => v == null ? "–" : (d => ddmm(d) + " " + hhmm(d))(new Date(v * 1000)) }].concat(series),
     axes: [{ stroke: css("--muted"), grid: { stroke: css("--line") }, values: timeTicks },
            { stroke: css("--muted"), grid: { stroke: css("--line") } }],
-    scales: { x: { time: true } },
+    scales: { x: { time: true }, y: yrange ? { auto: false, range: yrange } : {} },
     cursor: { drag: { x: true, y: false } },
   };
   if (charts[id]) charts[id].destroy();
@@ -170,7 +181,7 @@ function render(d) {
 
   const c = d.chiller;
   const temp = [{ label: "box (mean)", stroke: css("--temp"), width: 2, spanGaps: true }];
-  b.T.forEach((_, i) => { if (b.T.length > 1) temp.push({ label: "sensor " + i, stroke: css("--temp"), width: 1, alpha: 0.35, spanGaps: true }); });
+  if (b.T.length > 1) shades(-15, 25, b.T.length).forEach((col, i) => temp.push({ label: "sensor " + i, stroke: col, width: 1, spanGaps: true }));
   temp.push({ label: "dew point", stroke: css("--dew"), width: 1.5, dash: [6, 4], spanGaps: true });
   let boxCols = [b.Tmean].concat(b.T.length > 1 ? b.T : []).concat([b.DP]);
   let tdata;
@@ -189,10 +200,11 @@ function render(d) {
   } else {
     tdata = [b.t].concat(boxCols);
   }
-  plot("c-temp", temp, tdata);
-  const hum = b.RH.map((_, i) => ({ label: b.RH.length > 1 ? "sensor " + i : "box", stroke: css("--hum"),
-                                    width: b.RH.length > 1 ? 1 : 2, spanGaps: true }));
-  plot("c-hum", hum, [b.t].concat(b.RH));
+  plot("c-temp", temp, tdata, [5, 40]);
+  const humCols = b.RH.length > 1 ? shades(185, 235, b.RH.length) : [css("--hum")];
+  const hum = b.RH.map((_, i) => ({ label: b.RH.length > 1 ? "sensor " + i : "box", stroke: humCols[i],
+                                    width: b.RH.length > 1 ? 1.5 : 2, spanGaps: true }));
+  plot("c-hum", hum, [b.t].concat(b.RH), [10, 90]);
 
   renderChiller(d);
 }
