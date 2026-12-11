@@ -125,6 +125,29 @@ def test_lauda_server_no_answer():
         server.handle("SILENT")
 
 
+def test_lauda_server_reopens_the_port():
+    """USB disconnected and reconnected: the dead port raises, the server opens the device again."""
+
+    class DeadSerial(FakeSerial):
+        def write(self, data):
+            raise OSError(5, "Input/output error")
+
+    server = LAUDAServer.__new__(LAUDAServer)
+    server.device, server.timeout = "fake", 1
+    server.instr = DeadSerial()
+    fresh = FakeSerial(lambda d: [b"18.75\r\n"])
+    server._open = lambda: fresh
+    assert server.handle("IN_PV_00") == "18.75"
+    assert server.instr is fresh
+
+    def gone():
+        raise OSError(2, "No such file or directory")
+
+    server.instr, server._open = DeadSerial(), gone
+    with pytest.raises(CommunicationError, match="not available"):
+        server.handle("IN_PV_00")
+
+
 def test_chiller_cli(smc, capsys):
     chiller, modbus = smc
     address = chiller.client.address

@@ -88,6 +88,10 @@ Aggiornarlo quando si aggiungono cose.
   riportare i risultati con `fetch("/log?...")`.
 
 ## Trappole
+- 11/12/2026 su qaqc l'hub USB (1-3) si è disconnesso e riconnesso: l'Arduino del box è
+  tornato come `/dev/ttyACM1` e logger e server LAUDA erano rimasti con la porta morta.
+  Ora riaprono il device da soli; in `lab.ini` usare nomi stabili (`/dev/serial/by-id/...`
+  o symlink udev), mai `/dev/ttyACM*` / `/dev/ttyUSB*`.
 - `pkill -f` / `pgrep -f` trovano anche la shell che li lancia: usare i PID.
 - `systemctl --user` funziona anche da dentro i servizi utente (lo usa `PidService`).
 - Per l'installazione delle macchine (ROOT, Python, sito, Arduino) vedere

@@ -73,15 +73,26 @@ class Arduino:
     """The box Arduino: ``read()`` sends the command and returns [(T, RH), ...]."""
 
     def __init__(self, device, sensor, command=b"1\r\n", reply_time=3.0, serial_port=None):
+        self.device = device
         self.parse = PARSERS[sensor]
         self.command = command
         self.reply_time = reply_time
-        if serial_port is None:
-            import serial
+        self.ser = serial_port if serial_port is not None else self._open()
 
-            serial_port = serial.Serial(device, 115200, timeout=0.2, write_timeout=2)
-            time.sleep(3)  # the Arduino resets when the port is opened
-        self.ser = serial_port
+    def _open(self):
+        import serial
+
+        ser = serial.Serial(self.device, 115200, timeout=0.2, write_timeout=2)
+        time.sleep(3)  # the Arduino resets when the port is opened
+        return ser
+
+    def reopen(self):
+        """Open the device again (after a USB disconnection the old port is dead)."""
+        try:
+            self.ser.close()
+        except Exception:
+            pass
+        self.ser = self._open()
 
     def read(self):
         """One reading, or None if the answer is missing or malformed."""
@@ -170,9 +181,17 @@ def append_line(path, line):
         f.write(line + "\n")
 
 
+REOPEN_AFTER = 6   # readings without a valid answer before opening the device again
+
+
 def run(arduino, log_path, db=None, period=5.0, iterations=None):
-    """Read every ``period`` s, append to ``log_path`` and write the database."""
-    n = 0
+    """Read every ``period`` s, append to ``log_path`` and write the database.
+
+    Serial errors (e.g. the USB hub disconnected and reconnected) or
+    ``REOPEN_AFTER`` readings in a row without a valid answer: the device is
+    opened again, until it works (use a stable device name, e.g.
+    /dev/serial/by-id/..., since the ttyACM number may change)."""
+    n = bad = 0
     while iterations is None or n < iterations:
         n += 1
         t0 = time.monotonic()
@@ -181,6 +200,15 @@ def run(arduino, log_path, db=None, period=5.0, iterations=None):
         except Exception as e:  # serial errors: keep trying
             log.warning("reading failed: %s", e)
             pairs = None
+            bad = REOPEN_AFTER
+        bad = 0 if pairs else bad + 1
+        if bad >= REOPEN_AFTER and hasattr(arduino, "reopen"):
+            try:
+                log.warning("opening %s again", getattr(arduino, "device", "the Arduino"))
+                arduino.reopen()
+                bad = 0
+            except Exception as e:
+                log.warning("cannot open the Arduino: %s", e)
         if pairs:
             append_line(log_path, format_line(datetime.now(), pairs))
             if db is not None:

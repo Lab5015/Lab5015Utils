@@ -74,6 +74,30 @@ def test_logger_skips_bad_answers(tmp_path):
     assert not (tmp_path / "box.log").exists()
 
 
+def test_logger_reopens_the_device(tmp_path, monkeypatch):
+    """USB disconnected: the old port raises; the device is opened again and the readings go on."""
+
+    class DeadPort(ArduinoPort):
+        def write(self, data):
+            raise OSError(5, "Input/output error")
+
+    good = ArduinoPort(b"Temperature: 22.10 C\r\nHumidity: 61.50\r\n")
+    arduino = box_logger.Arduino("fake", "sht", serial_port=DeadPort(b""), reply_time=0.1)
+    opened = []
+    monkeypatch.setattr(arduino, "_open", lambda: opened.append(1) or good)
+    box_logger.run(arduino, tmp_path / "box.log", period=0, iterations=3)
+    assert opened == [1]
+    assert len((tmp_path / "box.log").read_text().splitlines()) == 2
+
+
+def test_logger_reopens_after_silent_readings(tmp_path, monkeypatch):
+    arduino = box_logger.Arduino("fake", "sht", serial_port=ArduinoPort(b""), reply_time=0.01)
+    opened = []
+    monkeypatch.setattr(arduino, "_open", lambda: opened.append(1) or ArduinoPort(b""))
+    box_logger.run(arduino, tmp_path / "box.log", period=0, iterations=box_logger.REOPEN_AFTER * 2)
+    assert opened == [1, 1]
+
+
 def test_db_rows(tmp_path):
     ini = tmp_path / "db.ini"
     ini.write_text("[postgres]\nhost = localhost\nport = 12345\ndbname = x\nuser = u\npassword = p\n")

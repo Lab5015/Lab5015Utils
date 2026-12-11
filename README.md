@@ -166,6 +166,11 @@ appends to `var/box.log` one line per reading in the DHT22Logger format,
 in the Grafana database; the database is reached through an ssh tunnel opened
 by hand (`ssh -L 12345:dbod-btlmilanomonitor.cern.ch:6610 mtd@lxplus.cern.ch`).
 If the database is not reachable the readings still go to the log.
+If the Arduino stops answering or its USB connection drops (e.g. a USB hub
+reconnecting), the logger opens the device again by itself; the chiller servers
+do the same. Use device names that do not change after a reconnection (udev
+symlinks such as `/dev/LAUDA`, or `/dev/serial/by-id/...` as for the qaqc box):
+`/dev/ttyACM0` may come back as `/dev/ttyACM1`.
 
 **Box monitor** (`lab5015-box-monitor`, http://<machine>:8050): temperature,
 humidity and dew point of the box sensors, water temperature and water set

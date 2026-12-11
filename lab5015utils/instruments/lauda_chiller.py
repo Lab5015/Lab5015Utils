@@ -96,17 +96,34 @@ class LAUDAServer(ZmqServer):
 
     def __init__(self, device=config.LAUDA_SERIAL, port=5050, bind="*", serial_port=None, timeout=2.0):
         super().__init__(port, bind=bind)
-        if serial_port is None:
-            import serial
-
-            serial_port = serial.Serial(device, 9600, timeout=timeout)
-        self.instr = serial_port
+        self.device, self.timeout = device, timeout
+        self.instr = serial_port if serial_port is not None else self._open()
         log.info("relaying to %s", device)
 
-    def handle(self, message):
+    def _open(self):
+        import serial
+
+        return serial.Serial(self.device, 9600, timeout=self.timeout)
+
+    def _exchange(self, message):
         self.instr.reset_input_buffer()
         self.instr.write((message + "\r\n").encode())
-        reply = self.instr.readline()
+        return self.instr.readline()
+
+    def handle(self, message):
+        try:
+            reply = self._exchange(message)
+        except OSError as e:  # serial.SerialException too: e.g. USB disconnected and reconnected
+            log.warning("serial error (%s): opening %s again", e, self.device)
+            try:
+                self.instr.close()
+            except Exception:
+                pass
+            try:
+                self.instr = self._open()
+            except OSError as e2:
+                raise CommunicationError(f"serial device {self.device} not available: {e2}") from e2
+            reply = self._exchange(message)
         if not reply:
             raise CommunicationError("no answer from the LAUDA chiller")
         return reply.decode(errors="replace").strip()

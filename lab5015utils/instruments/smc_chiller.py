@@ -136,10 +136,27 @@ class SMCServer(ZmqServer):
 
     def __init__(self, device=config.SMC_SERIAL, port=5050, slaveaddress=1, bind="*", chiller=None):
         super().__init__(port, bind=bind)
+        self.device, self.slaveaddress = device, slaveaddress
         self.chiller = chiller if chiller is not None else SMChillerDirect(device, slaveaddress)
         log.info("relaying to %s", device)
 
     def handle(self, message):
+        import minimalmodbus
+
+        try:
+            return self._handle(message)
+        except minimalmodbus.ModbusException:  # no or bad answer (an OSError too): the port is fine
+            raise
+        except OSError as e:  # serial.SerialException too: e.g. USB adapter disconnected and reconnected
+            log.warning("serial error (%s): opening %s again", e, self.device)
+            try:
+                self.chiller.close()
+            except Exception:
+                pass
+            self.chiller = SMChillerDirect(self.device, self.slaveaddress)
+            return self._handle(message)
+
+    def _handle(self, message):
         parts = message.split()
         if len(parts) == 3 and parts[0] == "read":
             return str(self.chiller.read_register(int(parts[1]), int(parts[2])))
