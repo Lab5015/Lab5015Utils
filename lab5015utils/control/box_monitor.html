@@ -127,8 +127,10 @@ const two = n => String(n).padStart(2, "0");
 const hhmm = d => two(d.getHours()) + ":" + two(d.getMinutes());
 const ddmm = d => two(d.getDate()) + "/" + two(d.getMonth() + 1);
 function timeTicks(u, splits) {
-  const span = (u.scales.x.max - u.scales.x.min) || 0;
-  return splits.map(v => { const d = new Date(v * 1000); return span > 2 * 86400 ? ddmm(d) + " " + hhmm(d) : hhmm(d); });
+  // time on the first line, date on a second line when the range spans more than one day
+  const day = t => new Date(t * 1000).toDateString();
+  const days = day(u.scales.x.min) !== day(u.scales.x.max);
+  return splits.map(v => { const d = new Date(v * 1000); return days ? hhmm(d) + "\n" + ddmm(d) : hhmm(d); });
 }
 
 function shades(hue0, hue1, n) {
@@ -150,7 +152,7 @@ function plot(id, series, data, yrange, digits) {
     width, height: Math.max(220, Math.min(380, width * 0.4)),
     series: [{ value: (u, v) => v == null ? "–" : (d => ddmm(d) + " " + hhmm(d))(new Date(v * 1000)) }]
               .concat(series.map(s => Object.assign({ value }, s))),
-    axes: [{ stroke: css("--muted"), grid: { stroke: css("--line") }, values: timeTicks },
+    axes: [{ stroke: css("--muted"), grid: { stroke: css("--line") }, values: timeTicks, space: 60, size: 52 },
            { stroke: css("--muted"), grid: { stroke: css("--line") } }],
     scales: { x: { time: true }, y: { auto: false, range: yrange } },
     // drag a box to zoom on both axes; a mostly horizontal (vertical) drag zooms time (y) only.
