@@ -80,7 +80,7 @@ Aggiornarlo quando si aggiungono cose.
 - Pulsanti: in locale sempre; da remoto solo con `BOX_MONITOR_PASSWORD`; disabilitati se il
   chiller lock è di un altro programma.
 - Grafici: assi y fissi (T 5–40 °C, RH 10–90 %), zoom gestito dalla pagina (resta tra un
-  ricaricamento e l'altro, ogni 30 s), legenda a larghezza fissa, asse dei tempi con ora e
+  ricaricamento e l'altro, ogni 30 s), legenda a larghezza fissa con un tratto di linea nello stile della serie, asse dei tempi con ora e
   data su due righe quando l'intervallo copre più giorni.
 - Provare la pagina senza browser: copia statica con i dati di `/data?hours=24` incorporati
   e `firefox --headless --screenshot`; lo screenshot non aspetta `setTimeout` né `fetch`

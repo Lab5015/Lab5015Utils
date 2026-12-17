@@ -58,7 +58,8 @@
   /* fixed-width values: the legend does not change size while the cursor moves */
   .u-legend .u-value { display: inline-block; width: 7ch; text-align: left; white-space: nowrap;
                        font-variant-numeric: tabular-nums; }   /* room for "-12.34" */
-  .u-legend .u-series:first-child .u-value { width: 12ch; }    /* "02/12 13:01" */
+  .u-legend .u-series:first-child .u-value { width: 12ch; }
+  .u-legend .u-marker.line { width: 28px; height: 10px; border: 0; background: none; vertical-align: middle; }    /* "02/12 13:01" */
   .chart-tools { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 </style>
 </head>
@@ -177,6 +178,21 @@ function plot(id, series, data, yrange, digits) {
   el.innerHTML = "";
   charts[id] = new uPlot(opts, data, el);
   charts[id].defaultY = yrange;
+  lineMarkers(charts[id]);
+}
+
+function lineMarkers(u) {
+  // legend: a short line drawn like the series (colour, width, dash) instead of uPlot's square
+  u.root.querySelectorAll(".u-legend .u-series").forEach((row, i) => {
+    const s = u.series[i], m = row.querySelector(".u-marker");
+    if (!i || !m) return;
+    const col = typeof s.stroke === "function" ? s.stroke(u, i) : s.stroke;
+    const dash = s.dash ? s.dash.join(" ") : "none";
+    m.removeAttribute("style");
+    m.classList.add("line");
+    m.innerHTML = `<svg width="28" height="10" viewBox="0 0 28 10"><line x1="1" y1="5" x2="27" y2="5" ` +
+      `stroke="${col}" stroke-width="${Math.max(s.width || 1, 1.5)}" stroke-dasharray="${dash}"/></svg>`;
+  });
 }
 
 function applyZoom(u, z) {
