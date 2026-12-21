@@ -16,6 +16,16 @@ MAX_TRAVEL = 250.0  # mm, allowed range [0, MAX_TRAVEL]
 warnings.filterwarnings("ignore", module="pylablib")
 
 
+def kinesis_conn(device):
+    """pylablib connection for a serial device path.
+
+    With a bare path that is not ``/dev/ttyUSBn`` (e.g. ``/dev/serial/by-id/...``) pylablib
+    picks its ``ft232`` backend, which needs libftdi (not installed): ask for the plain
+    serial backend explicitly (Kinesis: 115200 baud).
+    """
+    return ("serial", (device, 115200))
+
+
 class LinearStage:
     """LTS300 stage with positions in mm from the home position.
 
@@ -29,7 +39,7 @@ class LinearStage:
         if stage is None:
             from pylablib.devices import Thorlabs
 
-            stage = Thorlabs.KinesisMotor(device)
+            stage = Thorlabs.KinesisMotor(kinesis_conn(device))
         self.stage = stage
         self.scale = scale
         self.max_travel = max_travel

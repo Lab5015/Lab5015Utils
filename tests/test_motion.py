@@ -93,6 +93,15 @@ class FakeKinesis:
         self.closed = True
 
 
+def test_linear_stage_opens_the_serial_backend(monkeypatch):
+    from pylablib.devices import Thorlabs
+
+    opened = []
+    monkeypatch.setattr(Thorlabs, "KinesisMotor", lambda conn: opened.append(conn) or FakeKinesis(homed=True))
+    LinearStage("/dev/serial/by-id/usb-Thorlabs_x-if00-port0")
+    assert opened == [("serial", ("/dev/serial/by-id/usb-Thorlabs_x-if00-port0", 115200))]
+
+
 def test_linear_stage_homes_only_when_needed():
     s = FakeKinesis(homed=False)
     LinearStage(stage=s)

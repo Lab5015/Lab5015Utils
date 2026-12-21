@@ -39,7 +39,8 @@ AGILENT_E3633A = "/dev/UsbToSerial"
 RTO6 = "TCPIP0::100.100.100.17::INSTR"
 ARDUINO_TEMP = "/dev/ttyACM0"
 ARDUINO_STAGE = "/dev/ttyACM0"
-THORLABS_LTS300 = "/dev/ttyUSB1"
+# LTS300C of the QA/QC jig (pc-mtd-qaqc), s/n 45540294: by-id name, ttyUSBn changes when USB re-enumerates
+THORLABS_LTS300 = "/dev/serial/by-id/usb-Thorlabs_APT_Stepper_Motor_Controller_45540294-if00-port0"
 THORLABS_HDR50 = "/dev/serial/by-id/usb-Thorlabs_Universal_Motor_Controller_121000613-if00-port0"
 
 # pyvisa backend: '@py' = pyvisa-py (pure Python, no NI-VISA needed)

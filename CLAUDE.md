@@ -97,6 +97,8 @@ Aggiornarlo quando si aggiungono cose.
   LAUDA non si era ripreso perché su un device sparito `reset_input_buffer()` solleva
   `termios.error`, che **non** è un `OSError`. Per gli errori di una porta seriale usare
   `errors.SERIAL_ERRORS` (`OSError` + `termios.error`), non solo `OSError`.
+- pylablib (stage Thorlabs) con un percorso che non è `/dev/ttyUSBn` (es. by-id) sceglie il
+  backend `ft232`, che richiede libftdi (non installata): passare `("serial", (device, 115200))`.
 - `pkill -f` / `pgrep -f` trovano anche la shell che li lancia: usare i PID.
 - `systemctl --user` funziona anche da dentro i servizi utente (lo usa `PidService`).
 - Per l'installazione delle macchine (ROOT, Python, sito, Arduino) vedere
