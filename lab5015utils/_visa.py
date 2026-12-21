@@ -5,7 +5,7 @@ import re
 import threading
 
 from . import config
-from .errors import CommunicationError, InstrumentError
+from .errors import SERIAL_ERRORS, CommunicationError, InstrumentError
 
 log = logging.getLogger(__name__)
 
@@ -164,7 +164,7 @@ class VisaInstrument:
             try:
                 with self._lock:
                     return func()
-            except (pyvisa.errors.VisaIOError, InstrumentError, OSError) as e:
+            except (pyvisa.errors.VisaIOError, InstrumentError) + SERIAL_ERRORS as e:
                 log.warning("%s: %s failed (attempt %d/%d): %s",
                             self.portname, what, attempt + 1, self.retries + 1, e)
                 if attempt == self.retries:

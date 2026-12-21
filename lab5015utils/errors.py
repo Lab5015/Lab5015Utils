@@ -1,4 +1,13 @@
 """Exceptions raised by Lab5015Utils."""
+try:
+    from termios import error as _termios_error
+except ImportError:  # not on Linux
+    _termios_error = OSError
+
+# Errors of a serial port that is gone (e.g. USB disconnected and reconnected) and has to be
+# opened again: OSError (serial.SerialException too) and termios.error, which is NOT an OSError
+# and is what reset_input_buffer()/tcflush raise on a vanished device (seen on qaqc, 21/12/2026).
+SERIAL_ERRORS = (OSError, _termios_error)
 
 
 class Lab5015Error(Exception):

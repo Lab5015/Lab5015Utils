@@ -13,7 +13,7 @@ Command line: ``lab5015-smc --help``, ``lab5015-smc-server --help``.
 import logging
 
 from .. import _cli, config
-from ..errors import InstrumentError
+from ..errors import SERIAL_ERRORS, InstrumentError
 from ..transport import ZmqClient, ZmqServer
 from ._chiller import record_chiller_state, run_cli
 
@@ -147,7 +147,7 @@ class SMCServer(ZmqServer):
             return self._handle(message)
         except minimalmodbus.ModbusException:  # no or bad answer (an OSError too): the port is fine
             raise
-        except OSError as e:  # serial.SerialException too: e.g. USB adapter disconnected and reconnected
+        except SERIAL_ERRORS as e:  # e.g. USB adapter disconnected and reconnected (see errors.SERIAL_ERRORS)
             log.warning("serial error (%s): opening %s again", e, self.device)
             try:
                 self.chiller.close()

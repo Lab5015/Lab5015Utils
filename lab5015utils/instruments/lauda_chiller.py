@@ -9,7 +9,7 @@ Command line: ``lab5015-lauda --help``, ``lab5015-lauda-server --help``.
 import logging
 
 from .. import _cli, config
-from ..errors import CommunicationError, InstrumentError
+from ..errors import SERIAL_ERRORS, CommunicationError, InstrumentError
 from ..transport import ZmqClient, ZmqServer
 from ._chiller import record_chiller_state, run_cli
 
@@ -113,7 +113,7 @@ class LAUDAServer(ZmqServer):
     def handle(self, message):
         try:
             reply = self._exchange(message)
-        except OSError as e:  # serial.SerialException too: e.g. USB disconnected and reconnected
+        except SERIAL_ERRORS as e:  # e.g. USB disconnected and reconnected (see errors.SERIAL_ERRORS)
             log.warning("serial error (%s): opening %s again", e, self.device)
             try:
                 self.instr.close()

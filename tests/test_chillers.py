@@ -1,3 +1,5 @@
+import termios
+
 import pytest
 
 from lab5015utils.errors import CommunicationError, InstrumentError
@@ -52,6 +54,39 @@ def test_smc_server_rejects_unknown_command(smc, zmq_server):
     with pytest.raises(InstrumentError, match="unknown command"):
         chiller.client.query("hello")
     assert chiller.read_meas_temp() == 18.3  # server still alive
+
+
+@pytest.mark.parametrize("error", [OSError(5, "Input/output error"), termios.error(5, "Input/output error")])
+def test_smc_server_reopens_the_port(monkeypatch, error):
+    """USB adapter disconnected and reconnected: a new SMChillerDirect is made and the request retried."""
+
+    class Dead(FakeModbus):
+        def read_register(self, register, decimals):
+            raise error
+
+        def close(self):
+            pass
+
+    fresh = FakeModbus()
+    monkeypatch.setattr(smc_chiller, "SMChillerDirect", lambda device, slave: fresh)
+    server = SMCServer.__new__(SMCServer)
+    server.device, server.slaveaddress, server.chiller = "fake", 1, Dead()
+    assert server.handle("read 0 1") == "18.3"
+    assert server.chiller is fresh
+
+
+def test_smc_server_modbus_error_does_not_reopen(monkeypatch):
+    import minimalmodbus
+
+    class Silent(FakeModbus):
+        def read_register(self, register, decimals):
+            raise minimalmodbus.NoResponseError("no answer")
+
+    monkeypatch.setattr(smc_chiller, "SMChillerDirect", lambda *a: pytest.fail("reopened"))
+    server = SMCServer.__new__(SMCServer)
+    server.device, server.slaveaddress, server.chiller = "fake", 1, Silent()
+    with pytest.raises(minimalmodbus.ModbusException):
+        server.handle("read 0 1")
 
 
 def test_smc_requires_tcp_address():
@@ -125,16 +160,25 @@ def test_lauda_server_no_answer():
         server.handle("SILENT")
 
 
-def test_lauda_server_reopens_the_port():
-    """USB disconnected and reconnected: the dead port raises, the server opens the device again."""
+class DeadSerial(FakeSerial):
+    def write(self, data):
+        raise OSError(5, "Input/output error")
 
-    class DeadSerial(FakeSerial):
-        def write(self, data):
-            raise OSError(5, "Input/output error")
+
+class FlushDeadSerial(FakeSerial):
+    """What pyserial does on a vanished USB device: tcflush raises termios.error (not an OSError)."""
+
+    def reset_input_buffer(self):
+        raise termios.error(5, "Input/output error")
+
+
+@pytest.mark.parametrize("dead", [DeadSerial, FlushDeadSerial])
+def test_lauda_server_reopens_the_port(dead):
+    """USB disconnected and reconnected: the dead port raises, the server opens the device again."""
 
     server = LAUDAServer.__new__(LAUDAServer)
     server.device, server.timeout = "fake", 1
-    server.instr = DeadSerial()
+    server.instr = dead()
     fresh = FakeSerial(lambda d: [b"18.75\r\n"])
     server._open = lambda: fresh
     assert server.handle("IN_PV_00") == "18.75"
@@ -143,7 +187,7 @@ def test_lauda_server_reopens_the_port():
     def gone():
         raise OSError(2, "No such file or directory")
 
-    server.instr, server._open = DeadSerial(), gone
+    server.instr, server._open = dead(), gone
     with pytest.raises(CommunicationError, match="not available"):
         server.handle("IN_PV_00")
 

@@ -93,6 +93,10 @@ Aggiornarlo quando si aggiungono cose.
   tornato come `/dev/ttyACM1` e logger e server LAUDA erano rimasti con la porta morta.
   Ora riaprono il device da soli; in `lab.ini` usare nomi stabili (`/dev/serial/by-id/...`
   o symlink udev), mai `/dev/ttyACM*` / `/dev/ttyUSB*`.
+- 21/12/2026 di nuovo su qaqc (hub 1-3 resettato inserendo uno stage Thorlabs): il server
+  LAUDA non si era ripreso perché su un device sparito `reset_input_buffer()` solleva
+  `termios.error`, che **non** è un `OSError`. Per gli errori di una porta seriale usare
+  `errors.SERIAL_ERRORS` (`OSError` + `termios.error`), non solo `OSError`.
 - `pkill -f` / `pgrep -f` trovano anche la shell che li lancia: usare i PID.
 - `systemctl --user` funziona anche da dentro i servizi utente (lo usa `PidService`).
 - Per l'installazione delle macchine (ROOT, Python, sito, Arduino) vedere
